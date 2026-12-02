@@ -1,5 +1,30 @@
 # Änderungsprotokoll
 
+## 1.1.0-beta.2
+
+Die zweite Beta von Steuertage 1.1.0 erweitert die automatische Homeoffice-Erkennung und verbessert Kalender, Konfiguration und Sicherungen.
+
+### Neue Funktionen
+
+- Pro Person lassen sich regelmäßige Arbeitstage festlegen. Bei der Homeoffice-Erkennung stehen Rechnererreichbarkeit, ein eigener Arbeitsstatus oder eine Kombination aus beiden zur Wahl.
+- Liefert die Rechnerentität eine geeignete IP-Adresse, prüft Steuertage die Erreichbarkeit aktiv per Ping. Adressänderungen werden übernommen. Wenn direkte ICMP-Sockets nicht verfügbar sind, kann das Systemprogramm Ping einspringen. Bei Bedarf lässt sich ausdrücklich nur der Entitätszustand verwenden.
+- Die Personenkonfiguration zeigt Erkennungsweg, Status, Beginn und Dauer der Erreichbarkeit und bei aktiver IP-Prüfung die letzte erfolgreiche Prüfung. Kurze Neustartunterbrechungen können nach erneuter Bestätigung überbrückt werden. Bei reiner Rechnererkennung erscheint nach mehr als 16 Stunden ein Hinweis in der Konfiguration.
+
+### Verbesserungen
+
+- Der Kalender erklärt durchgestrichene Tage in der Legende. Wird ein solcher Tag manuell als Arbeitstag erfasst, erscheint er ohne Durchstreichung. Bei einer lückenhaften Auswahl zeigt die Überschrift die Anzahl der ausgewählten Tage. Die Desktop-Statistik trennt Monats- und Jahreswerte optisch.
+- Arbeitsrechner, Arbeitsstatus und Arbeitskalender lassen sich in der Personenbearbeitung durchsuchen. Der Dialog lässt sich per Klick außerhalb schließen und fragt bei ungespeicherten Änderungen nach.
+- PDF-, HTML- und CSV-Exporte trennen Standorttage und Erkennungsstatus übersichtlicher. Vollsicherungen bewahren auch Personeneinstellungen sowie die erfassten Zeiten des laufenden Tags.
+
+### Fehlerbehebungen
+
+- Bei einem IP-Wechsel werden Prüfergebnisse der alten Adresse verworfen. Fehlende Ping-Antworten und technische Prüffehler werden getrennt angezeigt.
+- Nach Updates lädt Home Assistant die Oberfläche über eine versionsabhängige Adresse. Erkennt Steuertage eine ältere Ansicht, bietet es innerhalb der Oberfläche das Neuladen der Seite an.
+
+### Übersetzungen
+
+- Die Hilfetexte zu Mindestdauer, Arbeitsstatus, Rechnererkennung und Arbeitskalender sind im Einrichtungsassistenten und im Personendialog auf Deutsch und Englisch aufeinander abgestimmt.
+
 ## 1.1.0-beta.1
 
 Die neue Minor-Version erweitert Steuertage um mehrere Arbeitsstätten pro Person, personenbezogene Home-Assistant-Entitäten und automatische lokale Sicherungen. Diese Funktionen ergänzen die 1.0-Reihe abwärtskompatibel: bestehende Einzelzonen und gespeicherte Tagesdaten werden übernommen. Diese Version ist eine Vorabversion; die stabile 1.0.4 bleibt unverändert.

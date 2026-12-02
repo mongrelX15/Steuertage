@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -23,7 +22,7 @@ from homeassistant.helpers.event import (
 
 from homeassistant.util import dt as dt_util
 
-from .backups import AutomaticBackups, async_full_backup, async_restore_histories, backup_people
+from .backups import AutomaticBackups, async_full_backup, async_restore_histories, backup_people, person_backup
 from .const import (
     CONF_DEVICE_TRACKER,
     CONF_HOME_ZONE,
@@ -31,6 +30,7 @@ from .const import (
     CONF_PERSON,
     CONF_WORK_SIGNAL,
     DOMAIN,
+    PANEL_VERSION,
 )
 from .coordinator import DAY_TYPES, WorklogCoordinator
 from .holiday_dates import calendar_holidays, supported_countries
@@ -39,10 +39,12 @@ from .logic import normalize_office_zones
 PLATFORMS = ["sensor", "calendar", "binary_sensor"]
 PANEL_PATH = "steuertage"
 PANEL_ASSET = Path(__file__).parent / "www" / "steuertage_panel.js"
-PANEL_MODULE = f"/steuertage_static/steuertage_panel.js?v={hashlib.sha256(PANEL_ASSET.read_bytes()).hexdigest()[:16]}"
+PANEL_BUILD = hashlib.sha256(PANEL_VERSION.encode() + PANEL_ASSET.read_bytes()).hexdigest()[:16]
+PANEL_BUILD_URL = f"/steuertage_frontend/{PANEL_BUILD}"
+PANEL_COMPONENT = f"steuertage-panel-{PANEL_BUILD}"
+PANEL_MODULE = f"{PANEL_BUILD_URL}/steuertage_panel.js?version={PANEL_VERSION}"
 PANEL_STATIC_URL = "/steuertage_static"
 PANEL_BRAND_URL = "/steuertage_brand"
-PANEL_VERSION = json.loads((Path(__file__).parent / "manifest.json").read_text())["version"]
 PANEL_SERVICE = "set_day_override"
 MANUAL_DAY_TYPES = set(DAY_TYPES) | {"automatic"}
 
@@ -53,6 +55,7 @@ async def _async_setup_panel(hass: HomeAssistant) -> None:
     if not panel_data.get("static_registered"):
         await hass.http.async_register_static_paths(
             [
+                StaticPathConfig(PANEL_BUILD_URL, str(PANEL_ASSET.parent), cache_headers=True),
                 StaticPathConfig(
                     PANEL_STATIC_URL,
                     str(Path(__file__).parent / "www"),
@@ -103,7 +106,8 @@ async def _async_setup_panel(hass: HomeAssistant) -> None:
                     "Für diese Person ist kein Verlauf eingerichtet.",
                 )
                 return
-            connection.send_result(msg["id"], coordinator.history_backup())
+            async with coordinator._history_lock:
+                connection.send_result(msg["id"], person_backup(coordinator))
 
         @websocket_api.require_admin
         @websocket_api.websocket_command(
@@ -233,6 +237,37 @@ async def _async_setup_panel(hass: HomeAssistant) -> None:
             connection.send_result(msg["id"], result)
 
         @websocket_api.require_admin
+        @websocket_api.websocket_command({
+            vol.Required("type"): "steuertage/person_settings",
+            vol.Required("entry_id"): str,
+            vol.Optional("settings"): dict,
+        })
+        @websocket_api.async_response
+        async def edit_person_settings(_hass, connection, msg):
+            """Read or edit an existing entry with native options validation."""
+            from .config_flow import WORK_STATUS_DOMAINS, person_settings, validate_panel_settings, validate_person_settings
+
+            entry = hass.config_entries.async_get_entry(msg["entry_id"])
+            if entry is None or entry.domain != DOMAIN:
+                connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Person not found")
+                return
+            if "settings" in msg:
+                await hass.async_add_executor_job(supported_countries)
+                try:
+                    updates = validate_panel_settings(msg["settings"])
+                    values, errors = validate_person_settings(hass, entry, updates)
+                    if errors:
+                        connection.send_result(msg["id"], {"errors": errors})
+                        return
+                except (TypeError, ValueError, vol.Invalid):
+                    connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, "Invalid person settings")
+                    return
+                hass.config_entries.async_update_entry(entry, options=values)
+            connection.send_result(msg["id"], {
+                "settings": person_settings(entry), "work_status_domains": list(WORK_STATUS_DOMAINS),
+            })
+
+        @websocket_api.require_admin
         @websocket_api.websocket_command(
             {
                 vol.Required("type"): "steuertage/restore_backup",
@@ -256,8 +291,16 @@ async def _async_setup_panel(hass: HomeAssistant) -> None:
                 ]
                 if not operations:
                     raise ValueError("Keine Person aus dieser Sicherung ist aktuell in Steuertage eingerichtet.")
+                options = []
+                if msg["strategy"] == "replace":
+                    from .config_flow import backup_restore_options
+
+                    await hass.async_add_executor_job(supported_countries)
+                    options = backup_restore_options(hass, operations)
                 result = await async_restore_histories(operations, msg["strategy"])
-            except (ValueError, OSError, RecursionError) as err:
+                for entry, values in options:
+                    hass.config_entries.async_update_entry(entry, options=values)
+            except (ValueError, OSError, RecursionError, vol.Invalid) as err:
                 message = str(err) if isinstance(err, ValueError) else "Die Sicherung konnte nicht wiederhergestellt werden."
                 connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, message)
                 return
@@ -265,6 +308,7 @@ async def _async_setup_panel(hass: HomeAssistant) -> None:
 
         websocket_api.async_register_command(hass, automatic_backups)
         websocket_api.async_register_command(hass, restore_backup)
+        websocket_api.async_register_command(hass, edit_person_settings)
         websocket_api.async_register_command(hass, historical_office_sites)
         websocket_api.async_register_command(hass, toggle_office_site)
         websocket_api.async_register_command(hass, export_history)
@@ -318,7 +362,7 @@ async def _async_setup_panel(hass: HomeAssistant) -> None:
     await panel_custom.async_register_panel(
         hass=hass,
         frontend_url_path=PANEL_PATH,
-        webcomponent_name="steuertage-panel",
+        webcomponent_name=PANEL_COMPONENT,
         sidebar_title="Steuertage",
         sidebar_icon="mdi:calendar-check",
         module_url=PANEL_MODULE,
@@ -406,13 +450,17 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up one independently tracked person."""
     coordinator = WorklogCoordinator(hass, entry)
+    coordinator.config_entry = entry
     await coordinator.async_initialize()
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     await _async_setup_panel(hass)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     @callback
-    def changed(_event) -> None:
+    def changed(event) -> None:
+        probe = coordinator.computer_reachability
+        if probe and probe.active and event.data["entity_id"] == probe.entity_id:
+            probe.observe_address(event.data["new_state"])
         hass.async_create_task(coordinator.async_refresh())
 
     async def refresh_interval(_now) -> None:
@@ -423,6 +471,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         tracked.append(coordinator.home_zone_entity)
     if coordinator.homeoffice_device_entity:
         tracked.append(coordinator.homeoffice_device_entity)
+    if coordinator.homeoffice_signal:
+        tracked.append(coordinator.homeoffice_signal)
     if coordinator.legacy_signal_entity:
         tracked.append(coordinator.legacy_signal_entity)
     tracked.extend(coordinator.office_zone_entities)

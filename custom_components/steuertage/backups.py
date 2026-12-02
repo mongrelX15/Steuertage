@@ -75,13 +75,23 @@ def _read_backup(directory: Path, filename: str) -> dict:
         return json.load(stream)
 
 
+def person_backup(coordinator) -> dict:
+    """Snapshot history and configuration for either backup envelope."""
+    person = coordinator.history_backup()
+    if entry := getattr(coordinator, "config_entry", None):
+        from .config_flow import backup_person_settings
+
+        person["person_settings"] = backup_person_settings(entry)
+    return person
+
+
 async def async_full_backup(coordinators, now: datetime) -> dict:
     """Build the version 2 backup from the existing per-person export."""
     people = []
     async with AsyncExitStack() as stack:
         for coordinator in sorted(coordinators, key=lambda item: item.entry_id):
             await stack.enter_async_context(coordinator._history_lock)
-            person = coordinator.history_backup()
+            person = person_backup(coordinator)
             people.append({key: value for key, value in person.items() if key not in {"format", "version"}})
     dates = [day for person in people for day in person["records"]]
     return {
@@ -115,6 +125,27 @@ def backup_people(backup: dict) -> list[dict]:
     return people
 
 
+def _calendar_changed(current: dict, previous: dict) -> bool:
+    """Compare restored event fields without treating write timestamps as changes."""
+    if current["office_sites"] != previous["office_sites"]:
+        return True
+    fields = (
+        "day_type", "automatic_day_type", "manual_override", "mixed_day",
+        "office_site_ids", "change_history", "reachability_review",
+    )
+
+    def signature(record):
+        office = record.get("office_seconds", 0)
+        home = record.get("homeoffice_seconds", 0)
+        mixed_type = "office_and_home_office" in (record.get("day_type"), record.get("automatic_day_type"))
+        return (*(record.get(key) for key in fields), office > 0 and home > 0, mixed_type and office >= home)
+
+    before, after = previous["history"], current["history"]
+    return before.keys() != after.keys() or any(
+        signature(before[day]) != signature(record) for day, record in after.items()
+    )
+
+
 async def async_restore_histories(operations, strategy: str) -> dict[str, int]:
     """Stage all changes, persist them, and publish only after every write succeeds."""
     operations = sorted(operations, key=lambda item: item[0].entry_id)
@@ -134,6 +165,7 @@ async def async_restore_histories(operations, strategy: str) -> dict[str, int]:
                     office_sites=person.get("office_sites"),
                     next_site_number=person.get("next_site_number", 1),
                     site_deletions=person.get("site_deletions"),
+                    current_day=person.get("current_day"),
                 )
                 staged.append((coordinator, coordinator._restore_state(), coordinator._storage_data(), original_data))
                 for key in totals:
@@ -153,7 +185,9 @@ async def async_restore_histories(operations, strategy: str) -> dict[str, int]:
             raise
         for coordinator, restored, _, _ in staged:
             coordinator._set_restore_state(restored)
-        for coordinator, _, _, _ in staged:
+        for coordinator, _, data, original_data in staged:
+            if _calendar_changed(data, original_data):
+                coordinator.calendar_revision += 1
             coordinator.async_set_updated_data(coordinator.data)
     return totals
 

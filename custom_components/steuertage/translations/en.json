@@ -7,17 +7,26 @@
         "data": {
           "person_entity": "Person",
           "office_zone": "Work locations (zones)",
-          "threshold_hours": "Minimum time before a day counts (hours; default 2)"
+          "threshold_hours": "Minimum duration in hours (default: 2)",
+          "regular_workdays": "Regular workdays (automatic detection)"
         },
         "sections": {
           "homeoffice": {
             "name": "Homeoffice",
             "data": {
               "homeoffice_enabled": "Use Homeoffice detection",
-              "home_zone": "Home zone (optional; required when Homeoffice detection is enabled)",
-              "homeoffice_device": "Homeoffice device (optional; required when Homeoffice detection is enabled)"
+              "homeoffice_method": "Detection method",
+              "home_zone": "Home zone",
+              "homeoffice_device": "Work computer (optional)",
+              "force_entity_reachability": "Use entity state only",
+              "homeoffice_signal": "Work status (optional)"
             },
-            "description": "For automatic Homeoffice detection, select a zone for your home and the device tracker (device_tracker) for your work computer. A network integration such as FRITZ!Box Tools or UniFi Network can show when the computer is on your home network. Steuertage counts time while both the person and the work computer are detected at home."
+            "description": "Choose how to detect home office. For computer reachability, a device_tracker can be provided by FRITZ!Box Tools or UniFi Network.",
+            "data_description": {
+              "homeoffice_signal": "Use a work-status entity to tell Steuertage whether you are working from home. Choose an entity in Home Assistant that can turn on and off, for example through an automation. On means you are working from home. Off means you are not working from home.\n\nBinary sensors, toggle helpers, switches, and lights are supported. Select an entity if your detection method uses work status.",
+              "homeoffice_device": "Required when the detection method uses computer reachability.",
+              "force_entity_reachability": "Steuertage normally tries to reach your work computer by pinging its IP address.\n\nIf you enable this option, Steuertage skips the ping check and uses only the state of the selected entity.\n\nIf no suitable IP address is available, Steuertage can use the entity state instead. It may be less reliable than a direct ping check."
+            }
           },
           "work_calendar": {
             "name": "Work calendar",
@@ -25,7 +34,7 @@
               "work_calendar_enabled": "Use a work calendar",
               "work_calendar": "Select calendar"
             },
-            "description": "Optional. Select a calendar from Home Assistant to count time in any work zone only during scheduled work events."
+            "description": "When you use a work calendar, Steuertage counts time at a workplace only during a matching calendar event. All-day events also count."
           },
           "holidays": {
             "name": "Public holidays",
@@ -39,6 +48,9 @@
             },
             "description": "Optional. Select a country and, if needed, a region to mark public holidays in the calendar."
           }
+        },
+        "data_description": {
+          "threshold_hours": "Set how long you need to work at your workplace or from home for Steuertage to detect the workday automatically. The minimum applies to the workplace and home office separately."
         }
       },
       "features": {
@@ -91,7 +103,11 @@
       "work_calendar_required": "Select a work calendar.",
       "user_already_configured": "This legacy Home Assistant user mapping is already assigned to another person.",
       "holiday_country_required": "Select a country to show public holidays.",
-      "holiday_subdivision_invalid": "This region code is not supported for the selected country."
+      "holiday_subdivision_invalid": "This region code is not supported for the selected country.",
+      "invalid_homeoffice_method": "Choose a valid detection method.",
+      "invalid_workdays": "Choose valid weekdays.",
+      "homeoffice_signal_required": "Select a work status entity for the chosen detection method.",
+      "homeoffice_signal_invalid": "Choose a binary sensor, toggle helper, switch or light for work status."
     },
     "abort": {
       "already_configured": "Steuertage is already set up for this person."
@@ -104,17 +120,26 @@
         "description": "Adjust the settings for this person.\n\n**Work location.** Set up one or more workplace zones in Home Assistant and select a person with location tracking, for example via the Home Assistant Companion app. The threshold is the minimum time in any work zone or, if enabled, the home zone before Steuertage counts a day automatically (default: 2 hours).",
         "data": {
           "office_zone": "Work locations (zones)",
-          "threshold_hours": "Minimum time before a day counts (hours; default 2)"
+          "threshold_hours": "Minimum duration in hours (default: 2)",
+          "regular_workdays": "Regular workdays (automatic detection)"
         },
         "sections": {
           "homeoffice": {
             "name": "Homeoffice",
             "data": {
               "homeoffice_enabled": "Use Homeoffice detection",
-              "home_zone": "Home zone (optional; required when Homeoffice detection is enabled)",
-              "homeoffice_device": "Homeoffice device (optional; required when Homeoffice detection is enabled)"
+              "homeoffice_method": "Detection method",
+              "home_zone": "Home zone",
+              "homeoffice_device": "Work computer (optional)",
+              "force_entity_reachability": "Use entity state only",
+              "homeoffice_signal": "Work status (optional)"
             },
-            "description": "For automatic Homeoffice detection, select a zone for your home and the device tracker (device_tracker) for your work computer. A network integration such as FRITZ!Box Tools or UniFi Network can show when the computer is on your home network. Steuertage counts time while both the person and the work computer are detected at home."
+            "description": "Choose how to detect home office. For computer reachability, a device_tracker can be provided by FRITZ!Box Tools or UniFi Network.",
+            "data_description": {
+              "homeoffice_signal": "Use a work-status entity to tell Steuertage whether you are working from home. Choose an entity in Home Assistant that can turn on and off, for example through an automation. On means you are working from home. Off means you are not working from home.\n\nBinary sensors, toggle helpers, switches, and lights are supported. Select an entity if your detection method uses work status.",
+              "homeoffice_device": "Required when the detection method uses computer reachability.",
+              "force_entity_reachability": "Steuertage normally tries to reach your work computer by pinging its IP address.\n\nIf you enable this option, Steuertage skips the ping check and uses only the state of the selected entity.\n\nIf no suitable IP address is available, Steuertage can use the entity state instead. It may be less reliable than a direct ping check."
+            }
           },
           "work_calendar": {
             "name": "Work calendar",
@@ -122,7 +147,7 @@
               "work_calendar_enabled": "Use a work calendar",
               "work_calendar": "Select calendar"
             },
-            "description": "Optional. Select a calendar from Home Assistant to count time in any work zone only during scheduled work events."
+            "description": "When you use a work calendar, Steuertage counts time at a workplace only during a matching calendar event. All-day events also count."
           },
           "holidays": {
             "name": "Public holidays",
@@ -136,6 +161,9 @@
             },
             "description": "Optional. Select a country and, if needed, a region to mark public holidays in the calendar."
           }
+        },
+        "data_description": {
+          "threshold_hours": "Set how long you need to work at your workplace or from home for Steuertage to detect the workday automatically. The minimum applies to the workplace and home office separately."
         }
       },
       "manage": {
@@ -183,10 +211,13 @@
       "work_calendar_required": "Select a work calendar.",
       "user_already_configured": "This legacy Home Assistant user mapping is already assigned to another person.",
       "holiday_country_required": "Select a country to show public holidays.",
-      "holiday_subdivision_invalid": "This region code is not supported for the selected country."
+      "holiday_subdivision_invalid": "This region code is not supported for the selected country.",
+      "invalid_homeoffice_method": "Choose a valid detection method.",
+      "invalid_workdays": "Choose valid weekdays.",
+      "homeoffice_signal_required": "Select a work status entity for the chosen detection method.",
+      "homeoffice_signal_invalid": "Choose a binary sensor, toggle helper, switch or light for work status."
     }
-  }
-,
+  },
   "entity": {
     "sensor": {
       "day_type": {
@@ -228,6 +259,27 @@
     "binary_sensor": {
       "review_required": {
         "name": "Review required"
+      }
+    }
+  },
+  "selector": {
+    "homeoffice_method": {
+      "options": {
+        "reachability": "Computer reachability",
+        "combined": "Computer reachability and work status",
+        "signal": "Work status",
+        "legacy": "Existing work status"
+      }
+    },
+    "regular_workdays": {
+      "options": {
+        "0": "Monday",
+        "1": "Tuesday",
+        "2": "Wednesday",
+        "3": "Thursday",
+        "4": "Friday",
+        "5": "Saturday",
+        "6": "Sunday"
       }
     }
   }

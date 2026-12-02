@@ -17,6 +17,7 @@ from .const import (
     CONF_HOLIDAY_SUBDIVISION,
     CONF_SHOW_HOLIDAYS,
     DOMAIN,
+    PANEL_VERSION,
 )
 from .coordinator import WorklogCoordinator
 
@@ -58,6 +59,9 @@ class WorklogCalendar(CoordinatorEntity[WorklogCoordinator], CalendarEntity):
             settings.get(CONF_HOLIDAY_SUBDIVISION) if self._holiday_country else None
         )
         self._attr_unique_id = f"{entry.entry_id}_work_calendar"
+        self._published_event = None
+        self._published_revision = None
+        self._published_reachability = None
         self._attr_device_info = {
             "identifiers": {(DOMAIN, entry.entry_id)},
             "name": f"Steuertage – {coordinator.person_name}",
@@ -65,11 +69,26 @@ class WorklogCalendar(CoordinatorEntity[WorklogCoordinator], CalendarEntity):
             "model": "Steuertage",
         }
 
+    def _handle_coordinator_update(self) -> None:
+        """Notify calendar subscribers only when visible calendar data changes."""
+        current_event = self.event
+        revision = self.coordinator.calendar_revision
+        reachability = self.coordinator.reachability_diagnostics()
+        diagnostics_changed = reachability != self._published_reachability
+        self._published_reachability = reachability
+        if (current_event, revision) == (self._published_event, self._published_revision):
+            if diagnostics_changed:
+                self.async_write_ha_state()
+            return
+        self._published_event, self._published_revision = current_event, revision
+        super()._handle_coordinator_update()
+
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Expose the panel's calendar-to-person mapping."""
         person_state = self.hass.states.get(self.coordinator.person_entity)
         return {
+            "worklog_backend_version": PANEL_VERSION,
             "worklog_person_entity": self.coordinator.person_entity,
             "worklog_person_name": self.coordinator.person_name,
             "worklog_user_id": (
@@ -81,9 +100,12 @@ class WorklogCalendar(CoordinatorEntity[WorklogCoordinator], CalendarEntity):
             "worklog_office_zone_entities": self.coordinator.office_zone_entities,
             "worklog_office_sites": self.coordinator.panel_office_sites(),
             "worklog_device_tracker": self.coordinator.homeoffice_device_entity,
+            "worklog_computer_reachability": self.coordinator.reachability_diagnostics(),
+            "worklog_homeoffice_signal": self.coordinator.homeoffice_signal,
             "worklog_legacy_signal": self.coordinator.legacy_signal_entity,
             "worklog_threshold_hours": self.coordinator.threshold_hours,
             "worklog_threshold_minutes": self.coordinator.threshold_minutes,
+            "worklog_regular_workdays": self.coordinator.regular_workdays,
             "worklog_homeoffice_enabled": self.coordinator.homeoffice_enabled,
             "worklog_homeoffice_years": self.coordinator.homeoffice_years(),
             "worklog_work_calendar_entity": self.coordinator.work_calendar_entity,
@@ -102,14 +124,27 @@ class WorklogCalendar(CoordinatorEntity[WorklogCoordinator], CalendarEntity):
 
     def _record_for_day(self, day: date) -> dict[str, Any] | None:
         """Return live data for today and stored data for previous days."""
+        stored = self.coordinator._history.get(day.isoformat(), {})
         if day.isoformat() == self.coordinator.data["date"]:
-            return self.coordinator.data
+            return {**self.coordinator.data, **{key: stored[key] for key in (
+                "reachability_review", "change_history"
+            ) if key in stored}}
         return self.coordinator._history.get(day.isoformat())
 
     @staticmethod
-    def _event_for_day(day: date, record: dict[str, Any]) -> CalendarEvent:
+    def _event_for_day(day: date, record: dict[str, Any]) -> CalendarEvent | None:
         """Create an all-day event including the full manual-change history."""
         day_type = record.get("day_type", "needs_review")
+        # A future automatic date with no recorded signal has not yet been
+        # classified. An explicit manual 'no_work' remains a calendar event.
+        if (
+            day > dt_util.now().date()
+            and record.get("manual_override") is None
+            and day_type == "no_work"
+            and not record.get("office_seconds", 0)
+            and not record.get("homeoffice_seconds", 0)
+        ):
+            return None
         automatic = record.get("automatic_day_type", day_type)
         manual_override = record.get("manual_override")
         office_seconds = float(record.get("office_seconds", 0))
@@ -142,6 +177,8 @@ class WorklogCalendar(CoordinatorEntity[WorklogCoordinator], CalendarEntity):
             description += f"\nSTEUERTAGE_PRIMARY:{day_type}"
         if manual_override:
             description += f" Manuell geändert zu: {summary}."
+        if record.get("reachability_review"):
+            description += "\nSTEUERTAGE_REVIEW:reachability"
         site_ids = record.get("office_site_ids", [])
         if site_ids:
             description += "\nSTEUERTAGE_SITES:" + json.dumps(site_ids, ensure_ascii=False, separators=(",", ":"))
@@ -181,5 +218,7 @@ class WorklogCalendar(CoordinatorEntity[WorklogCoordinator], CalendarEntity):
                 day + timedelta(days=1), time.min, tzinfo=start_date.tzinfo
             )
             if local_end > start_date and local_start < end_date:
-                events.append(self._event_for_day(day, record))
+                event = self._event_for_day(day, record)
+                if event is not None:
+                    events.append(event)
         return sorted(events, key=lambda item: item.start)

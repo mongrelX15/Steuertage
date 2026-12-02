@@ -6,7 +6,7 @@ import copy
 import logging
 import math
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -19,6 +19,7 @@ from homeassistant.util import dt as dt_util
 from .const import (
     BETA_THRESHOLD_SECONDS,
     CONF_DEVICE_TRACKER,
+    CONF_FORCE_ENTITY_REACHABILITY,
     CONF_HOME_OFFICE_ENABLED,
     CONF_HOME_ZONE,
     CONF_OFFICE_ZONE,
@@ -33,6 +34,10 @@ from .const import (
 )
 from .logic import (
     normalize_office_zones,
+    homeoffice_method,
+    workday_enabled,
+    HOME_OFFICE_SIGNAL,
+    WORKDAYS,
     append_manual_change,
     classify_day,
     detect_homeoffice,
@@ -40,8 +45,11 @@ from .logic import (
     normalize_day_record,
     within_zone_coordinates,
 )
+from .reachability import ComputerReachability
 
 _LOGGER = logging.getLogger(__name__)
+REACHABILITY_LIMIT = timedelta(hours=16)
+REACHABILITY_GAP_TOLERANCE = timedelta(minutes=3)
 DAY_TYPES = (
     "no_work",
     "tracking",
@@ -82,8 +90,22 @@ class WorklogCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.legacy_signal_entity = (
             config.get(CONF_WORK_SIGNAL) if self.homeoffice_enabled else None
         )
+        self.homeoffice_method = homeoffice_method(config)
+        self.computer_reachability = (
+            ComputerReachability(hass, self.homeoffice_device_entity, bool(config.get(CONF_FORCE_ENTITY_REACHABILITY)))
+            if self.homeoffice_device_entity and self.homeoffice_method in {"reachability", "combined"}
+            else None
+        )
+        self.homeoffice_signal = config.get(HOME_OFFICE_SIGNAL) if self.homeoffice_enabled else None
+        self.regular_workdays = config.get(WORKDAYS)
+        self._reachable_since: datetime | None = None
+        self._reachable_last: datetime | None = None
+        self._reachability_source: tuple[str, str, str | None] | None = None
+        self._reachability_address_revision: int | None = None
+        self._last_successful_probe: datetime | None = None
         self.legacy_mode = bool(
             self.homeoffice_enabled
+            and self.homeoffice_method == "legacy"
             and not self.homeoffice_device_entity
             and self.legacy_signal_entity
         )
@@ -119,6 +141,7 @@ class WorklogCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._device_status = "unknown"
         self._homeoffice_reason = "not_evaluated"
         self._history: dict[str, dict[str, Any]] = {}
+        self.calendar_revision = 0
         self._date = dt_util.now().date().isoformat()
 
     async def async_initialize(self) -> None:
@@ -128,6 +151,9 @@ class WorklogCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._date = today
 
         if saved:
+            if self.computer_reachability:
+                self.computer_reachability.restore(saved)
+            self._restore_reachability(saved.get("computer_reachability"), dt_util.utcnow())
             self._office_sites = [site for site in saved.get("office_sites", []) if isinstance(site, dict) and isinstance(site.get("id"), str) and isinstance(site.get("number"), int)]
             self._office_site_ids = {item for item in saved.get("office_site_ids", []) if isinstance(item, str)} if isinstance(saved.get("office_site_ids"), list) else set()
             self._next_site_number = saved.get("next_site_number", 1)
@@ -154,7 +180,7 @@ class WorklogCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     elif legacy_type == "home_office" or saved.get("location") == "home":
                         self._homeoffice_seconds = legacy_seconds
             elif isinstance(saved_date, str) and saved_date < today:
-                self._history[saved_date] = self._normalize_record(saved)
+                self._history.setdefault(saved_date, self._normalize_record(saved))
 
         self._sync_office_sites()
         self._backfill_sole_office_site()
@@ -248,6 +274,12 @@ class WorklogCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "person_name": self.person_name,
             "created_at": dt_util.now().isoformat(),
             "records": self.export_history(),
+            "current_day": {
+                "date": self._date,
+                "office_seconds": self._office_seconds,
+                "homeoffice_seconds": self._homeoffice_seconds,
+                "automatic_office_site_ids": sorted(self._office_site_ids),
+            },
             "office_sites": self.office_sites(),
             "next_site_number": self._next_site_number,
             "site_deletions": copy.deepcopy(self._site_deletions),
@@ -323,6 +355,7 @@ class WorklogCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             except Exception:
                 self._history, self._office_sites, self._office_site_ids, self._site_deletions = previous
                 raise
+            self.calendar_revision += 1
             self.async_set_updated_data(snapshot)
             return self.historical_office_sites()
 
@@ -339,6 +372,9 @@ class WorklogCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Return the current record while preserving its manual change history."""
         previous = self._history.get(self._date, {})
         return {
+            **{key: previous[key] for key in (
+                "reachability_incident", "reachability_session", "reachability_review"
+            ) if key in previous},
             "day_type": self.data["day_type"],
             "automatic_day_type": self.data["automatic_day_type"],
             "manual_override": self.data["manual_override"],
@@ -361,7 +397,10 @@ class WorklogCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for day, record in self._history.items()
             if isinstance(day, str) and isinstance(record, dict)
         }
-        records[self._date] = copy.deepcopy(self._history_record())
+        current = self._history_record()
+        if tracked_at := self._history.get(self._date, {}).get("updated_at"):
+            current["updated_at"] = tracked_at
+        records[self._date] = copy.deepcopy(current)
         return records
 
     def entity_summary(self) -> dict[str, Any]:
@@ -377,7 +416,8 @@ class WorklogCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if not isinstance(day, str) or not isinstance(record, dict):
                 continue
             day_type = record.get("day_type")
-            if day_type == "needs_review":
+            review = self._history.get(day, {}).get("reachability_review")
+            if day_type == "needs_review" or review:
                 counts["open_reviews"] += 1
             if day[:4] != year:
                 continue
@@ -412,6 +452,7 @@ class WorklogCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         office_sites: list[dict[str, Any]] | None = None,
         next_site_number: int = 1,
         site_deletions: list[dict] | None = None,
+        current_day: dict[str, Any] | None = None,
     ) -> dict[str, int]:
         """Validate and stage a person's restore under the history lock."""
         if not isinstance(records, dict):
@@ -426,6 +467,21 @@ class WorklogCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         backup_time = dt_util.parse_datetime(backup_created_at) if backup_created_at else None
         if backup_created_at and (backup_time is None or backup_time.tzinfo is None):
             raise ValueError("Ungültiges Sicherungsdatum.")
+        if current_day is not None:
+            try:
+                current_date = current_day["date"]
+                if date.fromisoformat(current_date).isoformat() != current_date or current_date not in records:
+                    raise ValueError
+                for field in ("office_seconds", "homeoffice_seconds"):
+                    value = current_day[field]
+                    if (type(value) not in {int, float} or not math.isfinite(value) or value < 0
+                            or round(value) != round(float(records[current_date][field]))):
+                        raise ValueError
+                ids = current_day["automatic_office_site_ids"]
+                if not isinstance(ids, list) or any(not isinstance(item, str) for item in ids):
+                    raise ValueError
+            except (KeyError, TypeError, ValueError, OverflowError) as err:
+                raise ValueError("Ungültige laufende Tagesdaten in der Sicherung.") from err
         self._history = self._history.copy()
         self._office_sites = self._office_sites.copy()
         if site_deletions is not None:
@@ -455,7 +511,15 @@ class WorklogCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         (current.get("platform") and site.get("platform") and current["platform"] != site["platform"])
                         or (current.get("unique_id") and site.get("unique_id") and current["unique_id"] != site["unique_id"])
                     )
-                    if current["number"] != site["number"] or identity_mismatch:
+                    same_registry_entity = (
+                        current.get("unique_id") and current.get("unique_id") == site.get("unique_id")
+                        and current.get("platform") == site.get("platform")
+                    )
+                    zone_mismatch = (
+                        current.get("entity_id") and site.get("entity_id")
+                        and current["entity_id"] != site["entity_id"] and not same_registry_entity
+                    )
+                    if current["number"] != site["number"] or identity_mismatch or zone_mismatch:
                         raise ValueError("Standortkennung der Sicherung widerspricht der vorhandenen Konfiguration.")
                     continue
                 if site["number"] in numbers:
@@ -525,8 +589,14 @@ class WorklogCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._office_seconds = float(restored_today.get("office_seconds", 0))
                 self._homeoffice_seconds = float(restored_today.get("homeoffice_seconds", 0))
                 self._office_site_ids = set(restored_today.get("automatic_office_site_ids", restored_today.get("office_site_ids", [])))
+                if current_day and current_day["date"] == self._date:
+                    self._office_seconds = float(current_day["office_seconds"])
+                    self._homeoffice_seconds = float(current_day["homeoffice_seconds"])
+                    self._office_site_ids = set(current_day["automatic_office_site_ids"])
                 self.data = self._snapshot()
                 self._history[self._date] = self._history_record()
+                if tracked_at := restored_today.get("updated_at"):
+                    self._history[self._date]["updated_at"] = tracked_at
             self.data = self._snapshot()
         return {
             "imported": imported,
@@ -553,6 +623,7 @@ class WorklogCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ):
                 self.data = self._snapshot()
                 await self._async_save()
+                self.calendar_revision += 1
                 self.async_set_updated_data(self.data)
 
     async def async_toggle_office_site(
@@ -592,6 +663,7 @@ class WorklogCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if operations:
                     snapshot = self._snapshot()
                     await self._async_save(snapshot)
+                    self.calendar_revision += 1
                     self.async_set_updated_data(snapshot)
             except Exception:
                 for day, record in records.items():
@@ -664,6 +736,7 @@ class WorklogCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if (
             override is None
             and existing.get("manual_override") is None
+            and not existing.get("reachability_review")
             and existing.get("day_type") == new_value
             and existing.get("automatic_day_type") == automatic
             and previous_sites == new_sites
@@ -684,6 +757,8 @@ class WorklogCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         change_history[-1]["old_office_site_ids"] = previous_sites
         change_history[-1]["new_office_site_ids"] = new_sites
         self._history[key] = {
+            **{field: existing[field] for field in ("reachability_incident", "reachability_session")
+               if field in existing},
             "day_type": new_value,
             "automatic_day_type": automatic,
             "manual_override": override,
@@ -720,6 +795,9 @@ class WorklogCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "next_site_number": self._next_site_number,
             "site_deletions": self._site_deletions,
             "office_site_ids": sorted(self._office_site_ids),
+            **(self.computer_reachability.storage() if getattr(self, "computer_reachability", None) else {}),
+            **({"computer_reachability": self._reachability_storage()}
+               if getattr(self, "_reachability_source", None) else {}),
         }
 
     @staticmethod
@@ -797,6 +875,13 @@ class WorklogCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._homeoffice_source_valid = True
             self._homeoffice_reason = "homeoffice_disabled"
             homeoffice_active = False
+        elif self.homeoffice_method == "signal":
+            signal = self.hass.states.get(self.homeoffice_signal)
+            self._device_status = signal.state if signal else "unavailable"
+            self._device_source_valid = self._device_status in {"on", "off"}
+            self._homeoffice_source_valid = bool(person_valid and home_zone_valid and self._device_source_valid)
+            homeoffice_active = bool(self._homeoffice_source_valid and location == "home" and self._device_status == "on")
+            self._homeoffice_reason = "signal_active" if homeoffice_active else "signal_inactive"
         elif self.legacy_mode:
             signal = self.hass.states.get(self.legacy_signal_entity)
             signal_valid = signal is not None and signal.state not in ("unknown", "unavailable")
@@ -810,27 +895,10 @@ class WorklogCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 else "legacy_signal_unavailable"
             )
         else:
-            device = (
-                self.hass.states.get(self.homeoffice_device_entity)
-                if self.homeoffice_device_entity
-                else None
-            )
-            device_present = device is not None
-            device_valid = device_present and device.state not in ("unknown", "unavailable")
-            self._device_status = device.state if device else "unavailable"
-            # An existing tracker may be unavailable when its device is off.
-            # Treat that as an inactive signal, not as a broken configuration.
-            self._device_source_valid = bool(device_present)
+            self._device_status, device_valid, self._device_source_valid, device_home = self._computer_signal()
             person_home = self._is_in_zone(person, self.home_zone_entity)
-            device_home = self._is_in_zone(device, self.home_zone_entity)
             self._homeoffice_source_valid = bool(
-                person_valid and home_zone_valid and device_present
-            )
-            homeoffice_active = bool(
-                self._homeoffice_source_valid
-                and device_valid
-                and person_home
-                and device_home
+                person_valid and home_zone_valid and self._device_source_valid
             )
             homeoffice_active, self._homeoffice_reason = detect_homeoffice(
                 person_valid,
@@ -839,6 +907,20 @@ class WorklogCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 person_home,
                 device_home,
             )
+            if self.computer_reachability and self.computer_reachability.active:
+                if homeoffice_active:
+                    self._homeoffice_reason = "device_reachable"
+                elif self._homeoffice_reason == "device_outside_home_zone":
+                    self._homeoffice_reason = "device_unreachable"
+
+        if self.homeoffice_enabled and self.homeoffice_method == "combined":
+            signal = self.hass.states.get(self.homeoffice_signal)
+            self._homeoffice_source_valid = bool(
+                self._homeoffice_source_valid and signal and signal.state in {"on", "off"}
+            )
+            if not signal or signal.state != "on":
+                homeoffice_active = False
+                self._homeoffice_reason = "signal_inactive"
 
         calendar_state = (
             self.hass.states.get(self.work_calendar_entity)
@@ -900,9 +982,129 @@ class WorklogCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             end = dt_util.as_local(end)
         return start <= local_now < end
 
+    def _computer_signal(self) -> tuple[str, bool, bool, bool]:
+        """Return the status, availability, source validity and reachability."""
+        probe = getattr(self, "computer_reachability", None)
+        if probe and probe.active:
+            if probe.result is None:
+                return "unavailable", False, False, False
+            return ("on" if probe.result else "off"), True, True, probe.result
+
+        entity_id = self.homeoffice_device_entity
+        device = self.hass.states.get(entity_id) if entity_id else None
+        status = device.state if device else "unavailable"
+        valid = device is not None and status not in {"unknown", "unavailable"}
+        if entity_id and entity_id.startswith("binary_sensor."):
+            return status, status in {"on", "off"}, device is not None, status == "on"
+        # An existing tracker can be unavailable while powered down.
+        return status, valid, device is not None, self._is_in_zone(device, self.home_zone_entity)
+
+    def reachability_diagnostics(self) -> dict[str, Any] | None:
+        """Expose only the live values needed by the configuration panel."""
+        probe = getattr(self, "computer_reachability", None)
+        if probe is None:
+            legacy = self.hass.states.get(self.legacy_signal_entity) if getattr(self, "legacy_mode", False) else None
+            if not legacy or legacy.state not in {"on", "off"}:
+                return None
+            return {"method": "entity", "status": "reachable" if legacy.state == "on" else "unreachable"}
+        _, valid, _, reachable = self._computer_signal()
+        duration = self._reachability_duration()
+        return {
+            "method": "icmp" if probe.active else "entity",
+            "address": probe.address,
+            "status": ("reachable" if reachable else "unreachable") if valid else "unavailable",
+            "issue": probe.issue,
+            "since": self._reachable_since.isoformat() if self._reachable_since else None,
+            "duration_minutes": int(duration.total_seconds() // 60) if duration is not None else None,
+            "duration_seconds": int(duration.total_seconds()) if duration is not None else None,
+            "duration_paused": not valid or (probe.active and not probe.address_reported),
+            "last_success": self._last_successful_probe.isoformat() if probe.active and self._last_successful_probe else None,
+            "long_reachability": self.homeoffice_method == "reachability" and duration is not None
+            and duration > REACHABILITY_LIMIT,
+        }
+
+    def _restore_reachability(self, saved, now: datetime) -> None:
+        probe = self.computer_reachability
+        if not probe or not isinstance(saved, dict):
+            return
+        source = saved.get("source")
+        method = "icmp" if probe.active else "entity"
+        if (not isinstance(source, list) or len(source) != 3
+                or source[:2] != [probe.entity_id, method]
+                or (method == "entity" and source[2] != self.home_zone_entity)):
+            return
+        self._reachability_source = tuple(source)
+        started = self._saved_reachability_time(saved.get("since"), now)
+        confirmed = self._saved_reachability_time(saved.get("confirmed"), now)
+        self._last_successful_probe = self._saved_reachability_time(saved.get("last_success"), now)
+        if started and confirmed and started <= confirmed and now - confirmed <= REACHABILITY_GAP_TOLERANCE:
+            self._reachable_since = started
+            self._reachable_last = confirmed
+
+    @staticmethod
+    def _saved_reachability_time(value, now: datetime) -> datetime | None:
+        parsed = dt_util.parse_datetime(value) if isinstance(value, str) else None
+        return parsed if parsed and parsed.tzinfo and parsed <= now else None
+
+    def _reachability_storage(self) -> dict[str, Any]:
+        return {
+            "source": list(self._reachability_source),
+            "since": self._reachable_since.isoformat() if self._reachable_since else None,
+            "confirmed": self._reachable_last.isoformat() if self._reachable_last else None,
+            "last_success": self._last_successful_probe.isoformat() if self._last_successful_probe else None,
+        }
+
+    def _record_reachability(self, now: datetime) -> None:
+        """Track the computer independently of presence, workdays and work status."""
+        probe = self.computer_reachability
+        if not probe:
+            return
+
+        address, revision = probe.address_identity
+        if address is None:
+            revision = self._reachability_address_revision
+        # A tracker that has not yet supplied its address after restart can still
+        # confirm the saved phase once the address becomes available.
+        if probe.active and address is None and self._reachability_source:
+            address = self._reachability_source[2]
+        source = (probe.entity_id, "icmp", address) if probe.active else (
+            probe.entity_id, "entity", self.home_zone_entity)
+        if (source != self._reachability_source
+                or self._reachability_address_revision not in {None, revision}):
+            self._reachability_source = source
+            self._reachable_since = self._reachable_last = self._last_successful_probe = None
+        self._reachability_address_revision = revision
+
+        status, valid, _, reachable = self._computer_signal()
+        if valid and (not reachable or status == "not_home"):
+            self._reachable_since = self._reachable_last = None
+            return
+        if probe.active and probe.last_success:
+            self._last_successful_probe = probe.last_success
+
+        confirmed = now if valid else None
+        if probe.active:
+            confirmed = probe.last_success if valid and probe.address_reported else None
+
+        if (self._reachable_last and (now < self._reachable_last
+                or now - self._reachable_last > REACHABILITY_GAP_TOLERANCE)):
+            self._reachable_since = self._reachable_last = None
+        if confirmed is not None and timedelta(0) <= now - confirmed <= REACHABILITY_GAP_TOLERANCE:
+            if self._reachable_since is None:
+                self._reachable_since = confirmed
+            self._reachable_last = confirmed
+
+    def _reachability_duration(self) -> timedelta | None:
+        if self._reachable_since and self._reachable_last:
+            return self._reachable_last - self._reachable_since
+        return None
+
     async def _async_update_data(self) -> dict[str, Any]:
         """Accumulate each configured signal independently."""
         async with self._history_lock:
+            probe = getattr(self, "computer_reachability", None)
+            if probe:
+                await probe.async_refresh()
             now = dt_util.utcnow()
             current_date = dt_util.now().date().isoformat()
             same_date = current_date == self._date
@@ -934,10 +1136,13 @@ class WorklogCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 and location == "office"
                 and self._work_calendar_allows_office(now)
             )
-            self._homeoffice_active = homeoffice_active
+            enabled_today = workday_enabled(dt_util.now().date(), self.regular_workdays)
+            self._office_active = self._office_active and enabled_today
+            self._homeoffice_active = homeoffice_active and enabled_today
             self._last_update = now
             self.data = self._snapshot()
             self._history[self._date] = self._history_record()
+            self._record_reachability(now)
             await self._async_save()
             return self.data
 

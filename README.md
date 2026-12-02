@@ -16,7 +16,7 @@
 - **Automatische Erkennung:** Aufenthaltszeiten werden intern ausgewertet. Der Standard-Schwellwert beträgt 2 Stunden und lässt sich pro Person anpassen. Arbeitsstunden werden nicht als Tagesübersicht angezeigt.
 - **Arbeitsstätte:** Wähle eine oder mehrere Arbeitszonen pro Person. Aufenthalte an verschiedenen Standorten werden am selben Tag zusammengerechnet; überlappende Zonen zählen nur einmal.
   Jeder Standort erhält eine dauerhaft stabile Nummer. Besuchte Standorte werden pro Tag gespeichert und können im Kalender manuell geändert werden. Alte Bürotage ohne eindeutige Standortdaten bleiben „Nicht zugeordnet“.
-- **Homeoffice, wenn benötigt:** Die Homeoffice-Erkennung ist optional. Bei Aktivierung werden Home-Zone und Device Tracker konfiguriert; im Kalender und in der Auswertung erscheinen Homeoffice-Tage nur für Personen mit eingeschalteter Homeoffice-Erkennung.
+- **Homeoffice, wenn benötigt:** Die Homeoffice-Erkennung ist optional. Bei Aktivierung werden Home-Zone und Erkennungsquelle konfiguriert; im Kalender und in der Auswertung erscheinen Homeoffice-Tage nur für Personen mit eingeschalteter Homeoffice-Erkennung.
 - **Arbeitskalender, wenn benötigt:** Ein in Home Assistant eingebundener Kalender kann optional festlegen, wann ein Besuch einer der Arbeitszonen als Arbeitstag zählt. Zeitgebundene und ganztägige Arbeitstermine werden berücksichtigt.
 - **Prüfen und korrigieren:** Offene Prüftage werden hervorgehoben. Du kannst einzelne Tage oder mehrere ausgewählte Tage manuell festlegen. Änderungen werden mit Zeitpunkt und Home-Assistant-Benutzer dokumentiert.
 - **Auswertung und Sicherung:** CSV-, TXT- und HTML-Auswertungen enthalten Summen, Monatsübersicht, Tagesliste und Prüfhinweise. Eine JSON-Sicherung umfasst die Verläufe aller eingerichteten Personen.
@@ -40,7 +40,7 @@ Die stabile Version findest du unter [GitHub Releases](https://github.com/mongre
 
 - **Person mit Standorterfassung:** Richte für jede erfasste Person in Home Assistant eine Personenentität mit einem Standorttracker ein, zum Beispiel über die Companion-App auf dem Smartphone. Steuertage nutzt den Standort dieser Person, um ihre Anwesenheit am Arbeitsort und zu Hause zu erkennen. [Personen in Home Assistant](https://www.home-assistant.io/integrations/person/)
 - **Arbeitszonen:** Lege in Home Assistant Zonen für deine Arbeitsorte an und wähle sie in Steuertage als **Arbeitsstätten** aus. Die Auswahl ist optional; ohne Zone wird kein Bürotag automatisch erkannt. [Zonen in Home Assistant](https://www.home-assistant.io/integrations/zone/)
-- **Homeoffice (optional):** Wenn du die Homeoffice-Erkennung aktivierst, wähle die Zone für dein Zuhause und einen Gerätetracker (`device_tracker`) für den Arbeitsrechner aus. Richte den Tracker vorher über eine passende Netzwerkintegration ein und prüfe, ob er erkennt, wann der Rechner im Heimnetz ist. Steuertage zählt die Zeit, in der die Person und der Arbeitsrechner gleichzeitig zu Hause erkannt werden. [FRITZ!Box Tools](https://www.home-assistant.io/integrations/fritz/) · [UniFi Network](https://www.home-assistant.io/integrations/unifi/)
+- **Homeoffice (optional):** Wenn du die Homeoffice-Erkennung aktivierst, wähle deine Home-Zone und die passende Erkennungsmethode. Je nach Methode benötigst du eine Entität für deinen Arbeitsrechner, einen Arbeitsstatus oder beides. [FRITZ!Box Tools](https://www.home-assistant.io/integrations/fritz/) · [UniFi Network](https://www.home-assistant.io/integrations/unifi/)
 - **Arbeitskalender (optional):** Wenn du diese Funktion aktivierst, wähle einen bereits in Home Assistant eingebundenen Arbeitskalender aus. Steuertage wertet die Anwesenheit in einer der Arbeitszonen dann nur während eines laufenden Termins.
 
 Pro Person wird eine eigene Steuertage-Konfiguration angelegt. Die verfügbaren Einstellungen im Überblick:
@@ -50,7 +50,7 @@ Pro Person wird eine eigene Steuertage-Konfiguration angelegt. Die verfügbaren 
 | Home-Assistant-Person | Ja | Ordnet Standorterkennung und Verlauf der ausgewählten Person zu. |
 | Arbeitsstätten (Zonen) | Nein | Erkennt Anwesenheit an beliebigen ausgewählten Arbeitsorten. |
 | Erkennungsschwelle | Ja | Mindestdauer eines passenden Signals. Standard: 2 Stunden. |
-| Homeoffice-Erkennung | Nein | Schaltet Homeoffice als Tagestyp hinzu. Bei Aktivierung werden die Home-Zone und der Gerätetracker des Arbeitsrechners benötigt. |
+| Homeoffice-Erkennung | Nein | Schaltet Homeoffice als Tagestyp hinzu. Bei Aktivierung werden die Home-Zone und die zur gewählten Methode passenden Entitäten benötigt. |
 | Arbeitskalender | Nein | Begrenzt die automatische Wertung einer der Arbeitszonen auf Arbeitstermine im eingebundenen Home-Assistant-Kalender. |
 
 Ohne Arbeitskalender zählt die erkannte Anwesenheit in einer der Arbeitszonen. Ist ein Arbeitskalender ausgewählt, zählen Aufenthalte in den Arbeitszonen nur während eines passenden laufenden Termins. Ein Homeoffice-Gerät, das nach der Arbeit ausgeschaltet oder nicht erreichbar ist, gilt nicht als Homeoffice-Signal.
@@ -94,14 +94,14 @@ Die Entitäten aktualisieren sich bei Erkennung, manuellen Änderungen und Wiede
 
 Steuertage erstellt automatisch alle sieben Tage eine lokale Sicherung unter `/config/.storage/steuertage_backups/`. Die Dateien werden vier Wochen aufbewahrt. Nach einer erfolgreichen Sicherung löscht Steuertage ältere automatische Sicherungen. Administratoren können die Dateien direkt im Dialog **Sicherung & Wiederherstellung** auswählen und wiederherstellen. Diese zusätzliche Hilfe ersetzt die regulären Home-Assistant-Backups nicht und bietet keinen Schutz vor einem vollständigen Datenträgerausfall.
 
-Die Steuertage-Sicherung enthält die Verläufe aller in der Integration eingerichteten Personen, unabhängig von der aktuell angezeigten Person. Für das Erstellen und Wiederherstellen ist ein Home-Assistant-Administrator erforderlich.
+Manuelle und automatische Vollsicherungen verwenden dasselbe Format. Es enthält die Einstellungen, Verläufe, Arbeitsstätten und Zuordnungen aller eingerichteten Personen, inklusive Prüfvermerken und Änderungsprotokollen. Für das Erstellen und Wiederherstellen ist ein Home-Assistant-Administrator erforderlich.
 
 Beim Wiederherstellen gibt es zwei Möglichkeiten:
 
 - **Ergänzen:** Fehlende Einträge aus der Sicherung werden ergänzt. Neuere lokale Änderungen bleiben erhalten.
-- **Ersetzen:** Einträge für Tage, die in der Sicherung enthalten sind, werden durch den Sicherungsstand ersetzt. Tage, die nicht in der Sicherung stehen, bleiben unverändert.
+- **Ersetzen:** Einträge für Tage, die in der Sicherung enthalten sind, werden durch den Sicherungsstand ersetzt. Tage, die nicht in der Sicherung stehen, bleiben unverändert. Enthält die Sicherung Personeneinstellungen, werden sie ebenfalls übernommen.
 
-Eine Wiederherstellung betrifft nur Personen, die aktuell in Steuertage eingerichtet sind. Bewahre zusätzlich ein aktuelles Home-Assistant-Backup auf.
+Eine Wiederherstellung betrifft nur Personen, die aktuell in Steuertage eingerichtet sind. Die referenzierten Entitäten, Zonen und Arbeitskalender müssen in Home Assistant vorhanden sein. Zeiten der gerade laufenden Erkennung werden nur für den entsprechenden Kalendertag übernommen. Ein früherer Erreichbarkeits-Zeitpunkt wird aus einer Archivdatei nicht als Nachweis durchgehender Erreichbarkeit verwendet. Bewahre zusätzlich ein aktuelles Home-Assistant-Backup auf.
 
 ## Hilfe und Rückmeldungen
 
@@ -118,3 +118,63 @@ Steuertage ist unter der **GNU General Public License, Version 3 (GPLv3)** verö
 Steuertage entsteht mit KI-Unterstützung und wird zunächst im `beta`-Zweig erprobt. Geprüfte Änderungen werden später als stabile Version in `main` veröffentlicht. Beta-Versionen können unvollständig sein oder Fehler enthalten.
 
 Änderungen pro Version findest du in den [GitHub Release Notes](https://github.com/mongrelX15/Steuertage/releases).
+
+### Arbeitstage und Homeoffice-Erkennung / Workdays and home office detection
+
+Administratoren können bestehende Personen unter **Konfiguration → Person bearbeiten** oder
+in den Home-Assistant-Integrationsoptionen bearbeiten. Regelmäßige Arbeitstage begrenzen
+die Automatik, während manuelle Einträge an jedem Wochentag möglich bleiben. Ohne
+Einschränkung prüft Steuertage alle Tage.
+
+Für Homeoffice stehen Rechnererreichbarkeit, Rechnererreichbarkeit mit zusätzlichem
+Binärsignal und ein individuelles Binärsignal ohne Rechnertracker zur Verfügung.
+Home-Zone und Mindestdauer gelten weiterhin. Liefert der Arbeitsrechner-Tracker eine
+geeignete IP-Adresse, prüft Steuertage diese automatisch per ICMP und übernimmt
+Adressänderungen. Eine Prüfung umfasst drei Versuche und wird im Regeltakt etwa
+einmal pro Minute erneuert. Liefert die Entität anfangs keine nutzbare IP-Adresse,
+verwendet Steuertage ihren Zustand. Sobald die aktive IP-Prüfung begonnen hat,
+wechselt Steuertage bei fehlenden Antworten oder technischen Prüffehlern nicht
+automatisch zum Entitätszustand zurück. Kurzzeitig fehlende IP-Angaben werden
+überbrückt. Bleibt die Adresse aus, pausiert die Erfassung bis zur nächsten gültigen Prüfung. Unter **Konfiguration** siehst du die Quelle und ihren aktuellen Status.
+Reagiert der Rechner eingeschaltet dauerhaft nicht auf ICMP, kannst du in den
+Personeneinstellungen **Nur den Entitätszustand verwenden** aktivieren. Die
+IP-Prüfung zeigt, ob die gemeldete Adresse antwortet. Sie kann weder die Identität
+des Rechners noch seine berufliche Nutzung bestätigen. Richte im Router eine feste
+DHCP-Zuweisung für den Arbeitsrechner ein, damit die Adresse demselben Gerät zugeordnet
+bleibt. Steuertage kann einen IP-Wechsel erst übernehmen, wenn die Entität ihn meldet.
+
+Unter **Konfiguration** zeigt Steuertage den Beginn und die bestätigte Dauer der
+aktuellen Erreichbarkeitsphase. Bei aktiver IP-Prüfung steht dort zusätzlich der
+Zeitpunkt der letzten erfolgreichen Prüfung. Die Dauer ist unabhängig von der erfassten
+Homeoffice-Zeit. Bei technischen Fehlern pausiert die Anzeige. Nach einer kurzen
+Unterbrechung kann die Phase mit einer erneuten Bestätigung innerhalb von drei Minuten
+fortgesetzt werden. Nach mehr als 16 Stunden erscheint bei reiner Rechnererkennung
+ein Hinweis in der Personenkonfiguration. Die Regel markiert keine neuen Kalendertage
+zur Prüfung. Vorhandene Tagesdaten und Prüfmarkierungen bleiben erhalten.
+
+Administrators can edit people in **Configuration → Edit person** or the Home Assistant
+integration options. Regular workdays limit automatic detection. Manual entries are
+available every day, and the default schedule covers all seven days.
+
+Home office can use computer reachability, reachability with a binary signal, or a custom
+binary signal on its own. The home zone and minimum duration still apply. If the
+work computer tracker provides a suitable IP address, Steuertage checks it over ICMP
+and picks up address changes automatically. Each check sends three requests and normally
+refreshes about once a minute. If the entity initially provides no usable IP address,
+Steuertage uses its state. Once active IP checks have started, missing replies or
+technical failures do not switch detection back to the entity state automatically.
+A brief loss of address data is tolerated. If the address remains missing, tracking
+pauses until the next valid check. **Configuration** shows the
+current method and status. If the computer is on but consistently fails to respond to
+ICMP, enable **Use entity state only** in the person settings. The IP check shows whether the reported address responds. It cannot verify the
+computer's identity or work use. Reserve a DHCP address for the work computer in your
+router so the address stays assigned to the same device. Steuertage can pick up an
+address change once the entity reports it.
+
+**Configuration** shows when the current reachability period began and its confirmed
+duration. Active IP checks also show the time of the last successful check. This duration
+is independent of recorded home office time. The display pauses during technical
+failures. A brief interruption can be bridged when reachability is confirmed again
+within three minutes. After more than 16 hours, reachability-only mode shows a hint in
+the person settings. This rule creates no new calendar review flags. Existing calendar
+records and review flags are preserved.

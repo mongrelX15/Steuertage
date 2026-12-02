@@ -29,6 +29,27 @@ def within_zone_coordinates(person_attributes: dict, zone_attributes: dict) -> b
         return False
 
 
+HOME_OFFICE_METHOD = "homeoffice_method"
+HOME_OFFICE_SIGNAL = "homeoffice_signal"
+WORKDAYS = "regular_workdays"
+HINT_DISMISSED = "homeoffice_hint_dismissed"
+METHODS = ("reachability", "combined", "signal")
+WEEKDAYS = tuple(str(day) for day in range(7))
+
+
+def homeoffice_method(config):
+    """Keep legacy binary sensors on their original detection path."""
+    return config.get(HOME_OFFICE_METHOD) or (
+        "legacy" if config.get(CONF_WORK_SIGNAL) and not config.get(CONF_DEVICE_TRACKER)
+        else "reachability"
+    )
+
+
+def workday_enabled(day, workdays):
+    """An absent filter means the existing seven-day schedule."""
+    return workdays is None or str(day.weekday()) in workdays
+
+
 def normalize_office_zones(value: str | list[str] | tuple[str, ...] | None) -> list[str]:
     """Read legacy single-zone and new multi-zone configuration."""
     if isinstance(value, str):
@@ -181,6 +202,9 @@ def normalize_day_record(
             if isinstance(record.get("manual_office_site_ids"), list) else None
         ),
         "change_history": [item for item in change_history if isinstance(item, dict)],
+        **{key: record[key] for key in ("reachability_incident", "reachability_session")
+           if isinstance(record.get(key), str)},
+        **({"reachability_review": True} if record.get("reachability_review") and not manual_override else {}),
         "updated_at": record.get("updated_at") if isinstance(record.get("updated_at"), str) else None,
     }
 

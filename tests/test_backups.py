@@ -47,7 +47,7 @@ def modules(monkeypatch):
     backups = import_module("steuertage_backup_tests.backups")
     coordinator = import_module("steuertage_backup_tests.coordinator")
     yield backups, coordinator, clock
-    for name in ("backups", "coordinator", "logic", "const"):
+    for name in ("backups", "coordinator", "logic", "const", "reachability"):
         sys.modules.pop(f"steuertage_backup_tests.{name}", None)
 
 
@@ -68,6 +68,11 @@ class TestStore:
 def make_person(module, suffix):
     person = object.__new__(module.WorklogCoordinator)
     person._history_lock = asyncio.Lock()
+    person.calendar_revision = 0
+    person.homeoffice_enabled = True
+    person.homeoffice_method = "reachability"
+    person.homeoffice_signal = None
+    person.hint_dismissed = False
     person.entry_id = suffix
     person.person_entity = "person." + suffix
     person.person_name = suffix
@@ -207,3 +212,47 @@ def test_backup_commands_require_admin():
             assert any(ast.unparse(decorator) == "websocket_api.require_admin" for decorator in node.decorator_list)
             protected.remove(node.name)
     assert not protected
+
+
+def test_full_restore_preserves_precision_and_rejects_site_reassignment(modules):
+    backups, coordinator, clock = modules
+
+    async def run():
+        a, b = (make_person(coordinator, key) for key in ("a", "b"))
+        a._office_seconds = 4200.25
+        a._homeoffice_seconds = 1800.75
+        a._office_sites = [
+            {"id": "site_2", "number": 2, "name": "Nord", "entity_id": "zone.north"},
+            {"id": "site_4", "number": 4, "name": "Süd", "entity_id": "zone.south"},
+        ]
+        a._office_site_ids = {"site_2", "site_4"}
+        a._history["2025-02-01"].update({
+            "office_site_ids": ["site_2", "site_4"],
+            "automatic_office_site_ids": ["site_2", "site_4"],
+            "reachability_review": True,
+            "reachability_incident": NOW.isoformat(),
+        })
+        document = await backups.async_full_backup([a, b], NOW)
+        records = backups.backup_people(json.loads(json.dumps(document)))
+        a._office_seconds, a._homeoffice_seconds = 0, 0
+        a._office_site_ids.clear()
+        await backups.async_restore_histories(list(zip((a, b), records)), "replace")
+        assert (a._office_seconds, a._homeoffice_seconds) == (4200.25, 1800.75)
+        assert a._office_site_ids == {"site_2", "site_4"}
+        assert a._history["2025-02-01"]["office_site_ids"] == ["site_2", "site_4"]
+        assert a._history["2025-02-01"]["reachability_review"] is True
+        assert a._history["2025-02-01"]["change_history"] == [{"changed_by": "test"}]
+        assert b._office_site_ids == set()
+        revision = a.calendar_revision
+        clock.now = lambda: NOW + timedelta(hours=1)
+        await backups.async_restore_histories([(a, records[0])], "replace")
+        assert a.calendar_revision == revision
+        assert a.export_history()[a._date]["updated_at"] == records[0]["records"][a._date]["updated_at"]
+
+        conflicting = copy.deepcopy(records[0])
+        conflicting["office_sites"][0]["entity_id"] = "zone.other"
+        with pytest.raises(ValueError, match="Standortkennung"):
+            await backups.async_restore_histories([(a, conflicting)], "replace")
+        assert a._office_sites[0]["entity_id"] == "zone.north"
+
+    asyncio.run(run())

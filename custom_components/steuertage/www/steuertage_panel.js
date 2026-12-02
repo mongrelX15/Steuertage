@@ -1,3 +1,7 @@
+const panelAsset = new URL(import.meta.url);
+const FRONTEND_VERSION = panelAsset.searchParams.get("version");
+const PANEL_COMPONENT = panelAsset.pathname.match(/\/steuertage_frontend\/([a-f0-9]{16})\//)?.[1];
+
 const TRACKING_STATUS_LABEL = "Erkennung läuft – bitte warten";
 
 class SteuertagePanel extends HTMLElement {
@@ -10,13 +14,14 @@ class SteuertagePanel extends HTMLElement {
     this._activeUserId = null;
     this._calendarInitialized = false;
     this._calendarSignature = "";
+    this._reachabilitySignature = "";
     this._hasReceivedHass = false;
     this._haThemeVariables = new Set();
     this._events = [];
     this._holidayRequestKey = "";
     this._holidayRegionKey = "";
     this._holidayDates = {};
-    this._loadedMonth = "";
+    this._loadedCalendarYear = "";
     this._busy = false;
     this._siteQueue = Promise.resolve();
     this._pendingSiteEdits = 0;
@@ -42,24 +47,27 @@ class SteuertagePanel extends HTMLElement {
     this._exportTo = this._exportYear + "-12-31";
     this._multiSelectMode = false;
     this._clearDateSelection();
-    this._rangeWeekdaySettings = new Map();
+    this._rangeWeekdaySettings = null;
     this._editHistoryByPerson = new Map();
     this._openDisclosures = new Set();
   }
 
   set hass(hass) {
+    const previousWorkdays = this._hass ? [...this._regularWorkdays()].sort().join() : null;
     this._hass = hass;
     this._applyHomeAssistantTheme();
     const activeUserId = hass?.user?.id || null;
     const userChanged = activeUserId !== this._activeUserId;
     this._activeUserId = activeUserId;
     const calendars = this._calendarEntities();
+    this._updateFrontendNotice(hass, calendars);
     const signature = calendars.map((item) => [
       item.entity_id,
       item.attributes.worklog_person_entity,
       item.attributes.worklog_person_name,
       item.attributes.worklog_user_id,
       item.attributes.worklog_homeoffice_enabled,
+      JSON.stringify(item.attributes.worklog_regular_workdays ?? null),
       JSON.stringify(item.attributes.worklog_homeoffice_years || []),
       item.attributes.worklog_home_zone_entity,
       item.attributes.worklog_device_tracker,
@@ -71,6 +79,12 @@ class SteuertagePanel extends HTMLElement {
       item.attributes.worklog_holiday_country,
       item.attributes.worklog_holiday_subdivision,
     ].join(":")).join("|");
+    const reachabilitySignature = JSON.stringify(calendars.map(({ attributes }) => [
+      attributes.worklog_computer_reachability,
+      hass.states[attributes.worklog_device_tracker || attributes.worklog_legacy_signal]?.attributes?.friendly_name,
+    ]));
+    const reachabilityChanged = reachabilitySignature !== this._reachabilitySignature;
+    this._reachabilitySignature = reachabilitySignature;
     const initial = !this._hasReceivedHass;
     const listChanged = signature !== this._calendarSignature;
     let selectionChanged = false;
@@ -82,7 +96,7 @@ class SteuertagePanel extends HTMLElement {
       this._historicalSites = null;
       this._historicalRequest = null;
       this._historicalStatus = "";
-      this._loadedMonth = "";
+      this._loadedCalendarYear = "";
       this._events = [];
       this._exportEvents = null;
       this._exportKey = "";
@@ -92,7 +106,7 @@ class SteuertagePanel extends HTMLElement {
       const calendar = this._calendarEntity();
       this._calendarEntityId = calendar?.entity_id || null;
       this._calendarInitialized = true;
-      this._loadedMonth = "";
+      this._loadedCalendarYear = "";
       this._events = [];
       selectionChanged = true;
     } else if (
@@ -100,7 +114,7 @@ class SteuertagePanel extends HTMLElement {
       !calendars.some((item) => item.entity_id === this._calendarEntityId)
     ) {
       this._calendarEntityId = null;
-      this._loadedMonth = "";
+      this._loadedCalendarYear = "";
       this._events = [];
       selectionChanged = true;
     }
@@ -108,13 +122,41 @@ class SteuertagePanel extends HTMLElement {
     this._calendarSignature = signature;
     this._hasReceivedHass = true;
     if (initial || listChanged || selectionChanged) {
+      if (!selectionChanged && this._rangeSelectionBounds &&
+          previousWorkdays !== [...this._regularWorkdays()].sort().join()) {
+        const { from, to } = this._rangeSelectionBounds;
+        this._applyFilteredRange(from, to);
+      }
       this._render();
+    } else if (this._tab === "config" && reachabilityChanged) {
+      this._updateReachabilityMarkup(calendars);
     }
     if (this._tab === "calendar" && (initial || listChanged || selectionChanged)) {
       this._loadEvents();
     } else if (this._tab === "export" && (listChanged || selectionChanged)) {
       this._loadExportEvents();
     }
+  }
+
+  _updateFrontendNotice(hass, calendars) {
+    const versions = new Set(calendars
+      .filter(({ state }) => !["unavailable", "unknown"].includes(state))
+      .map(({ attributes }) => attributes.worklog_backend_version)
+      .filter(Boolean));
+    this._frontendMismatch = Boolean(hass.connected && FRONTEND_VERSION &&
+      versions.size === 1 && !versions.has(FRONTEND_VERSION));
+    const notice = this.shadowRoot.querySelector("[data-frontend-update]");
+    if (notice) notice.hidden = !this._frontendMismatch;
+  }
+
+  _frontendNoticeMarkup() {
+    const t = (de, en) => this._settingsText(de, en);
+    return "<aside class='frontend-update' data-frontend-update" + (this._frontendMismatch ? "" : " hidden") +
+      "><div role='status'><strong>" + t("Steuertage wurde aktualisiert", "Steuertage has been updated") +
+      "</strong><p>" + t("Du verwendest noch eine ältere Ansicht. Bitte lade die Seite neu, damit alle Änderungen sichtbar werden.",
+        "You are using an older view. Reload the page to see all changes.") +
+      "</p></div><button type='button' class='text-button' data-action='reload-frontend'>" +
+      t("Seite neu laden", "Reload page") + "</button></aside>";
   }
 
   _applyHomeAssistantTheme() {
@@ -258,19 +300,21 @@ class SteuertagePanel extends HTMLElement {
   async _loadEvents({ refresh = false } = {}) {
     this._loadHolidays();
     const entityId = this._calendarEntity()?.entity_id;
-    const monthKey = entityId + ":" + this._isoDate(this._month);
-    const sameMonth = this._loadedMonth === monthKey;
-    if (entityId && (!this._hass?.connection || (sameMonth && !refresh))) return;
+    const year = this._month.getFullYear();
+    const yearKey = entityId + ":" + year;
+    const sameYear = this._loadedCalendarYear === yearKey;
+    if (entityId && (!this._hass?.connection || (sameYear && !refresh))) return;
 
     // Keep the current calendar visible until the refreshed subscription responds.
-    const keepEvents = refresh && sameMonth;
+    const keepEvents = refresh && sameYear;
     const request = Symbol();
     this._calendarRequest = request;
     const unsubscribe = this._unsubscribe;
     this._unsubscribe = undefined;
-    this._loadedMonth = entityId ? monthKey : "";
+    this._loadedCalendarYear = entityId ? yearKey : "";
     if (!keepEvents) {
       this._events = [];
+      this._calendarYearTotals = null;
       this._render();
     }
 
@@ -278,11 +322,9 @@ class SteuertagePanel extends HTMLElement {
       await unsubscribe?.();
       if (!entityId || this._calendarRequest !== request) return;
 
-      const start = new Date(this._month.getFullYear(), this._month.getMonth(), 1);
-      const mondayOffset = (start.getDay() + 6) % 7;
-      start.setDate(start.getDate() - mondayOffset);
-      const end = new Date(start);
-      end.setDate(end.getDate() + 42);
+      // One subscription covers the tax year and the spillover cells of its calendar grids.
+      const start = new Date(year, 0, -5);
+      const end = new Date(year + 1, 0, 42);
       const nextUnsubscribe = await this._hass.connection.subscribeMessage(
         (message) => {
           if (this._calendarRequest !== request || this._calendarEntityId !== entityId) return;
@@ -291,6 +333,7 @@ class SteuertagePanel extends HTMLElement {
             : Array.isArray(message?.event?.events)
               ? message.event.events
               : [];
+          this._calendarYearTotals = { entityId, year, totals: this._monthStats(String(year) + "-") };
           if (!this._pendingSiteEdits) this._render({ preserveEditorPosition: keepEvents });
         },
         {
@@ -304,7 +347,7 @@ class SteuertagePanel extends HTMLElement {
       else await nextUnsubscribe();
     } catch (error) {
       if (this._calendarRequest !== request) return;
-      this._loadedMonth = "";
+      this._loadedCalendarYear = "";
       this._message = "Der Kalender konnte nicht geladen werden.";
       this._render({ preserveEditorPosition: keepEvents });
     }
@@ -479,7 +522,7 @@ class SteuertagePanel extends HTMLElement {
       if (this._calendarEntity()?.attributes?.worklog_person_entity !== data.person) return;
       this._historicalSites = { person: data.person, ...result };
       this._historicalStatus = "Arbeitsstandort gelöscht.";
-      if (this._tab !== "calendar") this._loadedMonth = "";
+      if (this._tab !== "calendar") this._loadedCalendarYear = "";
       this._exportKey = "";
       if (this._tab === "calendar") await this._loadEvents({ refresh: true });
       else if (this._tab === "export") await this._loadExportEvents({ keepEvents: true });
@@ -513,6 +556,11 @@ class SteuertagePanel extends HTMLElement {
       this._editHistoryByPerson.set(person, { undo: [], redo: [] });
     }
     return this._editHistoryByPerson.get(person);
+  }
+
+  _isManualWorkday(event, type = this._type(event)) {
+    return Boolean(event?.description?.includes("Manuell geändert zu:")) &&
+      ["office", "home_office", "business_trip", "office_and_home_office"].includes(type);
   }
 
   _manualOverrideForDate(date) {
@@ -598,8 +646,7 @@ class SteuertagePanel extends HTMLElement {
     });
   }
 
-  _monthStats() {
-    const prefix = this._isoDate(this._month).slice(0, 7);
+  _monthStats(prefix = this._isoDate(this._month).slice(0, 7)) {
     const days = new Map();
     this._events.forEach((event) => {
       const date = (event.start || "").slice(0, 10);
@@ -623,28 +670,39 @@ class SteuertagePanel extends HTMLElement {
     };
   }
 
+  _regularWorkdays(calendar = this._calendarEntity()) {
+    const days = calendar?.attributes?.worklog_regular_workdays;
+    // Configuration starts on Monday; Date.getDay() starts on Sunday.
+    return new Set(Array.isArray(days)
+      ? days.filter((day) => /^[0-6]$/.test(day)).map((day) => (Number(day) + 1) % 7)
+      : [1, 2, 3, 4, 5, 6, 0]);
+  }
+
   _rangeWeekdays() {
-    const key = this._calendarEntityId || "default";
-    if (this._rangeWeekdaySettings.has(key)) return this._rangeWeekdaySettings.get(key);
-    let days = new Set([0, 1, 2, 3, 4, 5, 6]);
-    try {
-      const stored = JSON.parse(localStorage.getItem("steuertage-range-weekdays:" + key) || "null");
-      if (Array.isArray(stored)) {
-        const valid = stored.filter((day) => Number.isInteger(day) && day >= 0 && day <= 6);
-        days = new Set(valid);
-      }
-    } catch (error) { /* Browser storage may be unavailable; keep the session default. */ }
-    this._rangeWeekdaySettings.set(key, days);
-    return days;
+    const calendar = this._calendarEntity();
+    const defaults = this._regularWorkdays(calendar);
+    const key = JSON.stringify([calendar?.entity_id, [...defaults].sort()]);
+    if (this._rangeWeekdaySettings?.key !== key) {
+      this._rangeWeekdaySettings = { key, days: defaults };
+    }
+    return this._rangeWeekdaySettings.days;
   }
 
   _setRangeWeekdays(days) {
-    const key = this._calendarEntityId || "default";
+    this._rangeWeekdays();
     const selected = new Set(days);
-    this._rangeWeekdaySettings.set(key, selected);
-    try {
-      localStorage.setItem("steuertage-range-weekdays:" + key, JSON.stringify([...selected]));
-    } catch (error) { /* Keep the setting for this panel session. */ }
+    this._rangeWeekdaySettings.days = selected;
+    this.shadowRoot?.querySelectorAll(".day[data-weekday]").forEach((cell) => {
+      cell.classList.toggle("weekday-filtered", !selected.has(Number(cell.dataset.weekday)));
+    });
+    if (!this._rangeSelectionBounds && this._selectedDates.size < 2 && !this._filteredMultiDates?.size) {
+      this.shadowRoot?.querySelectorAll("[data-range-weekday]").forEach((button) => {
+        const active = selected.has(Number(button.dataset.rangeWeekday));
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", String(active));
+      });
+      return;
+    }
     if (this._rangeSelectionBounds) {
       const { from, to } = this._rangeSelectionBounds;
       this._applyFilteredRange(from, to);
@@ -662,6 +720,21 @@ class SteuertagePanel extends HTMLElement {
       this._setDateSelection(visibleDates, this._selected);
     }
     this._render();
+  }
+
+  _flashWeekdayColumn(day) {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const grid = this.shadowRoot.querySelector(".calendar-view .grid");
+    if (!grid) return;
+    grid.querySelector(".weekday-column-flash")?.remove();
+    const overlay = document.createElement("span");
+    overlay.className = "weekday-column-flash";
+    overlay.setAttribute("aria-hidden", "true");
+    overlay.style.gridColumn = ((day + 6) % 7 + 1) + " / span 1";
+    grid.append(overlay);
+    overlay.animate([{ opacity: 0, easing: "ease-out" }, { opacity: 1, offset: 0.3, easing: "ease-in-out" }, { opacity: 0 }], {
+      duration: 1100,
+    }).finished.then(() => overlay.remove(), () => overlay.remove());
   }
 
   _setDateSelection(dates, target, range = null) {
@@ -714,6 +787,29 @@ class SteuertagePanel extends HTMLElement {
     return this._multiSelectMode ? "Mehrfachauswahl beenden" : "Mehrfachauswahl aktivieren";
   }
 
+  _selectionTitle(dates) {
+    const ordered = [...dates].sort();
+    const numericDate = (date) => this._formatDate(date, {
+      day: "2-digit", month: "2-digit", year: "numeric",
+    });
+    if (ordered.length === 1) return numericDate(ordered[0]);
+
+    // ISO dates represent calendar days. UTC keeps adjacent days 24 hours apart across DST changes.
+    const consecutive = ordered.length > 1 && ordered.every((date, index) =>
+      index === 0 || Date.parse(date) - Date.parse(ordered[index - 1]) === 86_400_000);
+    if (consecutive) {
+      return numericDate(ordered[0]) + this._settingsText(" bis ", " to ") + numericDate(ordered.at(-1));
+    }
+    return this._settingsText(ordered.length + " ausgewählte Tage", ordered.length + " selected days");
+  }
+
+  _selectionTypeLabel(event, type) {
+    const label = type === "tracking" ? TRACKING_STATUS_LABEL : this._label(type);
+    return (type ? label : "Noch kein Eintrag") +
+      (this._isMixedEvent(event) ? " · Mischtag" : "") +
+      (this._requiresReachabilityReview(event) ? this._settingsText(" · Bitte prüfen", " · Review required") : "");
+  }
+
   _updateVisibleDateSelection(dates) {
     this.shadowRoot.querySelectorAll("[data-date]").forEach((cell) => {
       const selected = dates.has(cell.dataset.date);
@@ -734,8 +830,16 @@ class SteuertagePanel extends HTMLElement {
     }
     const mobileCount = this.shadowRoot.querySelector(".mobile-range-count");
     if (mobileCount) mobileCount.textContent = "(" + dates.size + (dates.size === 1 ? " Tag" : " Tage") + ")";
-    const count = this.shadowRoot.querySelector(".selection-count");
-    if (count) count.textContent = dates.size === 1 ? "1 Tag" : dates.size + " Tage";
+    const title = this.shadowRoot.querySelector(".selection-card-header h3");
+    if (title) title.textContent = this._selectionTitle(dates);
+    const status = this.shadowRoot.querySelector(".selection-card-header .selection-status");
+    if (status) {
+      status.hidden = dates.size !== 1;
+      if (!status.hidden) {
+        const event = this._eventForDay(this._selected);
+        status.textContent = this._selectionTypeLabel(event, this._type(event));
+      }
+    }
     this.shadowRoot.querySelectorAll(".range-filter-count").forEach((filterCount) => {
       filterCount.textContent = dates.size + (dates.size === 1 ? " Tag ausgewählt" : " Tage ausgewählt");
     });
@@ -803,7 +907,10 @@ class SteuertagePanel extends HTMLElement {
     const homeofficeEnabled = a.worklog_homeoffice_enabled !== false && a.worklog_homeoffice_enabled !== "false";
     if (homeofficeEnabled) {
       check(a.worklog_home_zone_entity, "Home-Zone");
-      check(a.worklog_device_tracker || a.worklog_legacy_signal, "Homeoffice-Gerät", { ignoreTemporaryState: true });
+      if (a.worklog_device_tracker || !a.worklog_homeoffice_signal)
+        check(a.worklog_device_tracker || a.worklog_legacy_signal, "Homeoffice-Gerät", { ignoreTemporaryState: true });
+      if (a.worklog_homeoffice_signal)
+        check(a.worklog_homeoffice_signal, this._settingsText("Arbeitsstatus", "Work status"));
     }
     const officeZones = a.worklog_office_zone_entities || (a.worklog_office_zone_entity ? [a.worklog_office_zone_entity] : []);
     officeZones.forEach((zone) => check(zone, "Arbeitsstätte (Zone)"));
@@ -820,7 +927,7 @@ class SteuertagePanel extends HTMLElement {
       const otherEnabled = other.attributes.worklog_homeoffice_enabled !== false && other.attributes.worklog_homeoffice_enabled !== "false";
       const otherSignal = other.attributes.worklog_device_tracker || other.attributes.worklog_legacy_signal;
       if (homeofficeEnabled && otherEnabled && signal && signal === otherSignal) issues.push(
-        "Homeoffice-Signal ist auch " + this._calendarLabel(other) + " zugeordnet."
+        "Arbeitsstatus ist auch " + this._calendarLabel(other) + " zugeordnet."
       );
     });
     return issues;
@@ -917,6 +1024,351 @@ class SteuertagePanel extends HTMLElement {
       "<span class='config-info-link-icon' aria-hidden='true'>☕</span><span>Buy Me a Coffee</span></a></div></section></div></dialog>";
   }
 
+  _settingsText(de, en) {
+    return /^en(?:-|$)/i.test(this._hass?.locale?.language || "") ? en : de;
+  }
+
+  _requiresReachabilityReview(event) {
+    return (event?.description || "").includes("STEUERTAGE_REVIEW:reachability");
+  }
+
+  async _editPersonSettings(entryId) {
+    const t = (de, en) => this._settingsText(de, en);
+    const send = (settings) => this._hass.connection.sendMessagePromise({
+      type: "steuertage/person_settings", entry_id: entryId, ...(settings ? { settings } : {}),
+    });
+    let config, workStatusDomains;
+    try {
+      ({ settings: config, work_status_domains: workStatusDomains } = await send());
+    } catch (error) {
+      this._message = t("Die Einstellungen konnten nicht geladen werden.", "Could not load person settings.");
+      this._render();
+      return;
+    }
+    if (!this.isConnected || this.shadowRoot.querySelector("[data-person-settings-dialog]")) return;
+    const dialog = document.createElement("dialog");
+    dialog.className = "config-info-dialog";
+    dialog.dataset.personSettingsDialog = "";
+    dialog.setAttribute("aria-label", t("Personeneinstellungen", "Person settings"));
+    const esc = (value) => this._escape(String(value)).replaceAll("'", "&#39;");
+    const label = (name, control) => "<label>" + esc(name) + " " + control + "</label>";
+    const input = (key, name, extra = "") => label(name, "<input name='" + key + "' value='" + esc(config[key] ?? "") + "' " + extra + ">");
+    const checkbox = (key, name) => label(name, "<input type='checkbox' name='" + key + "'" + (config[key] ? " checked" : "") + ">");
+    const options = (domain, selected, filter = () => true) =>
+      Object.values(this._hass.states || {})
+        .filter((state) => (Array.isArray(domain) ? domain : [domain]).includes(state.entity_id.split(".")[0]) && filter(state))
+        .map((state) => [state.entity_id, state.attributes.friendly_name || state.entity_id])
+        .concat([...selected].filter((id) => !this._hass.states[id]).map((id) => [id, id]));
+    const select = (name, key, values, selected, multiple = false) => label(name,
+      "<select name='" + key + "'" + (multiple ? " multiple" : "") + ">" +
+      (multiple ? "" : "<option value=''></option>") +
+      values.map(([value, name]) => "<option value='" + esc(value) + "'" +
+        (selected.has(value) ? " selected" : "") + ">" + esc(name) + "</option>").join("") + "</select>");
+    const entity = (key, name, domain, multiple = false, filter) => {
+      const current = new Set(multiple ? config[key] || [] : [config[key]].filter(Boolean));
+      return select(name, key, options(domain, current, filter), current, multiple);
+    };
+    const officeLabel = t("Arbeitsstätten (Zonen)", "Workplaces (zones)");
+    const offices = new Set(config.office_zone || []);
+    const officeOptions = options("zone", offices);
+    const officeFields = "<fieldset class='person-office-checkboxes'><legend>" + esc(officeLabel) + "</legend>" +
+      officeOptions.map(([id, name]) => "<label><input type='checkbox' data-office-zone value='" + esc(id) + "'" +
+        (offices.has(id) ? " checked" : "") + "> " + esc(name) + "</label>").join("") +
+      (officeOptions.length ? "" : "<small>" + t("Keine Zonen verfügbar.", "No zones available.") + "</small>") + "</fieldset>" +
+      "<div class='person-office-select'>" + select(officeLabel, "office_zone", officeOptions, offices, true) + "</div>";
+    const isExternalCalendar = (state) => !state.attributes.worklog_person_entity;
+    const entityFields = {
+      homeoffice_device: {
+        label: t("Arbeitsrechner", "Work computer"),
+        domains: config.homeoffice_device?.startsWith("binary_sensor.")
+          ? ["device_tracker", "binary_sensor"] : ["device_tracker"],
+      },
+      homeoffice_signal: { label: t("Arbeitsstatus (optional)", "Work status (optional)"), domains: workStatusDomains },
+      work_calendar: { label: t("Kalender", "Calendar"), domains: ["calendar"], filter: isExternalCalendar },
+    };
+    const nativePicker = customElements.get("ha-entity-picker");
+    const searchableEntity = (key) => {
+      const field = entityFields[key];
+      if (nativePicker) return "<ha-entity-picker data-entity-field='" + key + "'></ha-entity-picker>";
+      const list = "steuertage-" + key + "-entities";
+      const selected = new Set([config[key]].filter(Boolean));
+      return input(key, field.label, "list='" + list + "' autocomplete='off'") +
+        "<datalist id='" + list + "'>" + options(field.domains, selected, field.filter)
+          .sort((a, b) => a[1].localeCompare(b[1], this._hass.locale?.language, { sensitivity: "base" }) ||
+            a[0].localeCompare(b[0]))
+          .map(([id, name]) => "<option value='" + esc(id) + "' label='" + esc(name) + "'></option>").join("") +
+        "</datalist>";
+    };
+    const mode = config.homeoffice_method;
+    const methods = [
+      ["reachability", t("Rechnererreichbarkeit", "Computer reachability")],
+      ["combined", t("Rechnererreichbarkeit und Arbeitsstatus", "Computer reachability and work status")],
+      ["signal", t("Arbeitsstatus", "Work status")],
+      ...(mode === "legacy" ? [["legacy", t("Bisheriger Arbeitsstatus", "Existing work status")]] : []),
+    ];
+    const weekdayNames = t(["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"], ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]);
+    let days = new Set(config.regular_workdays ?? weekdayNames.map((_, i) => String(i)));
+    const help = (de, en) => "<p class='person-settings-help'>" + t(de, en) + "</p>";
+    const section = (name, content) => "<fieldset class='person-settings-section'><legend>" +
+      esc(name) + "</legend><div class='person-settings-group'>" + content + "</div></fieldset>";
+    const methodHelp = {
+      reachability: t("Die Zeit zählt, solange die Person zu Hause und der Arbeitsrechner erreichbar ist.",
+        "Time counts while the person is at home and the work computer is reachable."),
+      combined: t("Die Person muss zu Hause, der Arbeitsrechner erreichbar und der Arbeitsstatus aktiv sein.",
+        "The person must be at home, the work computer reachable, and work status active."),
+      signal: t("Die Person muss in der Home-Zone sein und der Arbeitsstatus muss aktiv sein, zum Beispiel über einen VPN-Sensor.",
+        "The person must be in the home zone while work status is active, for example a VPN binary sensor."),
+      legacy: t("Die bisherige Erkennung über den eingerichteten Binärsensor wird weiterverwendet.",
+        "The configured legacy binary sensor is still used for detection."),
+    };
+    dialog.innerHTML = "<div class='config-info-dialog-content'><header class='config-info-header'><h3>" +
+      t("Personeneinstellungen", "Person settings") +
+      "</h3><button type='button' class='dialog-close-button' aria-label='" + t("Schließen", "Close") + "'>×</button></header>" +
+      "<form class='person-settings-form'>" +
+      section(t("Arbeitstage und Arbeitsstätten", "Workdays and workplaces"),
+        help("Wähle die Arbeitszonen der Person. Zeiten in ihren Arbeitszonen werden zusammengezählt.",
+          "Select the person's workplace zones. Time in those zones is added together.") +
+        officeFields +
+        input("threshold_hours", t("Mindestdauer in Stunden", "Minimum duration in hours"), "type='number' min='0.5' max='24' step='0.5' required") +
+        help("Lege fest, wie lange du mindestens an der Arbeitsstätte oder im Homeoffice arbeiten musst, damit Steuertage den Tag automatisch erkennt. Die Mindestdauer gilt für beide Arbeitsorte getrennt.",
+          "Set how long you need to work at your workplace or from home for Steuertage to detect the workday automatically. The minimum applies to the workplace and home office separately.") +
+        "<div class='range-filter-presets' role='group' aria-label='" + t("Regelmäßige Arbeitstage", "Regular workdays") + "'>" +
+        weekdayNames.map((name, i) => "<button type='button' class='multi-select-toggle' data-workday='" + i +
+          "' aria-pressed='" + days.has(String(i)) + "'>" + name + "</button>").join("") + "</div>" +
+        help("Die Automatik erfasst nur ausgewählte Wochentage. Manuelle Einträge sind jederzeit möglich.",
+          "Automatic detection uses the selected weekdays. Manual entries are available on every day.")) +
+      section("Homeoffice", checkbox("homeoffice_enabled", t("Homeoffice erkennen", "Detect home office")) +
+        "<div class='person-settings-group' data-homeoffice-fields>" +
+        select(t("Erkennungsmethode", "Detection method"), "homeoffice_method", methods, new Set([mode])) +
+        "<p class='person-settings-help' data-method-help></p>" +
+        entity("home_zone", t("Home-Zone", "Home zone"), "zone") +
+        "<div data-reachability-field>" + searchableEntity("homeoffice_device") +
+        checkbox("force_entity_reachability", t("Nur den Entitätszustand verwenden", "Use entity state only")) +
+        help("Steuertage versucht normalerweise, deinen Arbeitsrechner über seine IP-Adresse per Ping zu erreichen. Aktivierst du diese Option, verzichtet Steuertage auf die Ping-Prüfung und verwendet ausschließlich den Status der ausgewählten Entität. Ist keine geeignete IP-Adresse verfügbar, kann Steuertage stattdessen den Entitätszustand verwenden. Dieser ist möglicherweise weniger zuverlässig als eine direkte Ping-Prüfung.",
+          "Steuertage normally tries to reach your work computer by pinging its IP address. If you enable this option, Steuertage skips the ping check and uses only the state of the selected entity. If no suitable IP address is available, Steuertage can use the entity state instead. It may be less reliable than a direct ping check.") + "</div>" +
+        "<div data-signal-field>" + searchableEntity("homeoffice_signal") +
+        help("Mit einem eigenen Arbeitsstatus teilst du Steuertage mit, ob du gerade im Homeoffice arbeitest. Verwende dafür in Home Assistant eine Entität mit An/Aus-Zustand, die du zum Beispiel per Automation steuerst. An bedeutet, dass du im Homeoffice arbeitest. Aus bedeutet, dass du nicht im Homeoffice arbeitest.",
+          "Use a work-status entity to tell Steuertage whether you are working from home. Choose an entity in Home Assistant that can turn on and off, for example through an automation. On means you are working from home. Off means you are not working from home.") + help("Unterstützt werden Binärsensoren, Umschalt-Helfer, Schalter und Lichter. Wähle eine Entität, wenn deine Erkennungsmethode den Arbeitsstatus verwendet.",
+          "Binary sensors, toggle helpers, switches, and lights are supported. Select an entity if your detection method uses work status.") + "</div></div>") +
+      section(t("Arbeitskalender", "Work calendar"),
+        help("Wenn du einen Arbeitskalender verwendest, berücksichtigt Steuertage deine Anwesenheit an einer Arbeitsstätte nur während eines passenden Kalendereintrags. Auch ganztägige Termine werden berücksichtigt.",
+          "When you use a work calendar, Steuertage counts time at a workplace only during a matching calendar event. All-day events also count.") +
+        checkbox("work_calendar_enabled", t("Arbeitskalender verwenden", "Use a work calendar")) +
+        searchableEntity("work_calendar")) +
+      section(t("Feiertage", "Public holidays"),
+        help("Wähle Land und bei Bedarf Region, um Feiertage im Kalender zu markieren.",
+          "Choose a country and an optional region to mark public holidays in the calendar.") +
+        checkbox("show_holidays", t("Feiertage anzeigen", "Show public holidays")) +
+        input("holiday_country", t("Land (Ländercode)", "Country (country code)")) +
+        input("holiday_subdivision", t("Region (optional)", "Region (optional)"))) +
+      "<div class='actions'><button type='submit'>" + t("Speichern", "Save") + "</button></div><p role='status'></p></form></div>";
+    const form = dialog.querySelector("form");
+    const fields = form.elements;
+    fields.homeoffice_method.querySelector("option[value='']").remove();
+    const entityPickers = new Map();
+    for (const picker of form.querySelectorAll("[data-entity-field]")) {
+      const key = picker.dataset.entityField;
+      const field = entityFields[key];
+      picker.hass = this._hass;
+      picker.includeDomains = field.domains;
+      picker.entityFilter = field.filter;
+      picker.label = field.label;
+      picker.value = config[key] || undefined;
+      entityPickers.set(key, picker);
+    }
+    const officeCheckboxes = [...form.querySelectorAll("[data-office-zone]")];
+    const updateOffice = (id, selected) => { if (selected) offices.add(id); else offices.delete(id); };
+    for (const field of officeCheckboxes) {
+      field.addEventListener("change", () => {
+        updateOffice(field.value, field.checked);
+        for (const option of fields.office_zone.options) option.selected = offices.has(option.value);
+      });
+    }
+    fields.office_zone.addEventListener("change", () => {
+      for (const option of fields.office_zone.options) updateOffice(option.value, option.selected);
+      for (const field of officeCheckboxes) field.checked = offices.has(field.value);
+    });
+    const updateFields = () => {
+      dialog.querySelector("[data-homeoffice-fields]").hidden = !fields.homeoffice_enabled.checked;
+      const method = fields.homeoffice_method.value;
+      dialog.querySelector("[data-method-help]").textContent = methodHelp[method] || "";
+      dialog.querySelector("[data-reachability-field]").hidden = !["reachability", "combined"].includes(method);
+      dialog.querySelector("[data-signal-field]").hidden = !["signal", "combined"].includes(method);
+    };
+    form.addEventListener("change", updateFields);
+    updateFields();
+    for (const button of form.querySelectorAll("[data-workday]")) {
+      button.addEventListener("click", () => {
+        const day = button.dataset.workday;
+        if (!days.delete(day)) days.add(day);
+        button.setAttribute("aria-pressed", days.has(day));
+      });
+    }
+    const readSettings = () => {
+      const result = {};
+      for (const field of form.querySelectorAll("[name]")) {
+        result[field.name] = field.type === "checkbox" ? field.checked
+          : field.multiple ? [...field.selectedOptions].map((option) => option.value)
+          : field.type === "number" ? field.valueAsNumber
+          : field.tagName === "SELECT" ? field.value || null : field.value.trim();
+      }
+      result.office_zone = [...offices];
+      for (const key of Object.keys(entityFields)) {
+        const picker = entityPickers.get(key);
+        result[key] = (picker ? picker.value : result[key]) || null;
+      }
+      result.regular_workdays = days.size === 7 ? null : [...days].sort();
+      return result;
+    };
+    const initialSettings = JSON.stringify(readSettings());
+    const submit = form.querySelector("[type='submit']");
+    const requestClose = () => {
+      if (submit.disabled) return;
+      if (JSON.stringify(readSettings()) !== initialSettings && !window.confirm(t(
+        "Ungespeicherte Änderungen verwerfen?", "Discard unsaved changes?",
+      ))) return;
+      dialog.close();
+    };
+    const onBackdrop = (event) => {
+      if (event.target !== dialog) return false;
+      const { left, right, top, bottom } = dialog.getBoundingClientRect();
+      return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom;
+    };
+    let pressedBackdrop = false;
+    dialog.addEventListener("pointerdown", (event) => { pressedBackdrop = onBackdrop(event); });
+    dialog.addEventListener("pointercancel", () => { pressedBackdrop = false; });
+    dialog.addEventListener("click", (event) => {
+      if (pressedBackdrop && onBackdrop(event)) requestClose();
+      pressedBackdrop = false;
+    });
+    dialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      requestClose();
+    });
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (submit.disabled) return;
+      const status = form.querySelector("[role='status']");
+      const result = readSettings();
+      submit.disabled = true;
+      try {
+        const response = await send(result);
+        if (response.errors) {
+          const errorKey = Object.keys(response.errors)[0];
+          const field = fields[errorKey] || entityPickers.get(errorKey);
+          status.textContent = t("Bitte prüfe die Eingabe", "Please check the field") + " · " +
+            (entityFields[errorKey]?.label ||
+              field?.labels?.[0]?.firstChild?.textContent?.trim() || t("Personeneinstellungen", "Person settings"));
+          field?.focus();
+          return;
+        }
+        dialog.close();
+      } catch (error) {
+        status.textContent = t("Speichern fehlgeschlagen.", "Could not save settings.");
+      } finally {
+        submit.disabled = false;
+      }
+    });
+    dialog.querySelector(".dialog-close-button").addEventListener("click", requestClose);
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    this.shadowRoot.append(dialog);
+    dialog.showModal();
+  }
+
+  _regularWorkdaysMarkup(calendar) {
+    const active = this._regularWorkdays(calendar);
+    const locale = this._hass?.locale?.language || "de-DE";
+    const short = new Intl.DateTimeFormat(locale, { weekday: "short" });
+    const full = new Intl.DateTimeFormat(locale, { weekday: "long" });
+    const days = Array.from({ length: 7 }, (_, index) => {
+      const date = new Date(2024, 0, index + 1);
+      const enabled = active.has(date.getDay());
+      const status = enabled ? this._settingsText("Arbeitstag", "Workday") : this._settingsText("Kein regulärer Arbeitstag", "Non-working day");
+      const label = this._escape(full.format(date) + " · " + status).replaceAll("'", "&#39;");
+      return "<span class='regular-workday" + (enabled ? " active" : "") + "'><span aria-hidden='true' title='" +
+        label + "'>" + this._escape(short.format(date)) + "</span><span class='regular-workday-label'>" + label + "</span></span>";
+    }).join("");
+    return "<div class='regular-workdays-card'><dt>" + this._settingsText("Regelmäßige Arbeitstage", "Regular workdays") +
+      "</dt><dd class='regular-workdays'>" + days + "</dd></div>";
+  }
+
+  _updateReachabilityMarkup(calendars) {
+    const rows = new Map([...this.shadowRoot.querySelectorAll("[data-computer-reachability]")]
+      .map((row) => [row.dataset.computerReachability, row]));
+    for (const calendar of calendars) {
+      const row = rows.get(calendar.entity_id);
+      const markup = this._computerReachabilityMarkup(calendar);
+      if (Boolean(row) !== Boolean(markup)) {
+        this._render();
+        return;
+      }
+      if (row) {
+        const template = document.createElement("template");
+        template.innerHTML = markup;
+        this._updateViewChildren(row, template.content.firstElementChild);
+      }
+    }
+  }
+
+  _computerReachabilityMarkup(calendar) {
+    const attributes = calendar.attributes;
+    const diagnostic = attributes.worklog_computer_reachability;
+    if (!diagnostic) return "";
+    const t = (de, en) => this._settingsText(de, en);
+    const entityId = attributes.worklog_device_tracker || attributes.worklog_legacy_signal;
+    const name = this._hass.states[entityId]?.attributes?.friendly_name || entityId;
+    const active = diagnostic.method === "icmp";
+    const status = {
+      reachable: t("Erreichbar", "Reachable"),
+      unreachable: t("Nicht erreichbar", "Unreachable"),
+      unavailable: t("Derzeit nicht prüfbar", "Currently unavailable"),
+    };
+    const hints = {
+      address_missing: t("Die Entität liefert vorübergehend keine nutzbare IP-Adresse.",
+        "The entity is currently missing a usable IP address."),
+      address_changed: t("Die IP-Adresse hat sich während der Prüfung erneut geändert.",
+        "The IP address changed again during the check."),
+      probe_unavailable: t("Home Assistant kann die aktive IP-Prüfung derzeit technisch nicht ausführen. Bei Bedarf kannst du in den Personeneinstellungen den Entitätszustand verwenden.",
+        "Home Assistant is currently unable to run the active IP check. If needed, use the entity state in the person settings."),
+      unconfirmed: t("Bisher hat der Rechner nicht auf die IP-Prüfung geantwortet. Ist er eingeschaltet und blockiert ICMP, kannst du in den Personeneinstellungen den Entitätszustand verwenden.",
+        "The computer has not replied to the IP check. If it is on and blocks ICMP, you can use the entity state in the person settings."),
+    };
+    const dateTime = new Intl.DateTimeFormat(this._hass.locale?.language || "de-DE", {
+      dateStyle: "medium", timeStyle: "short", timeZone: this._hass.config?.time_zone,
+    });
+    const displayTime = (value) => value ? dateTime.format(new Date(value)) : "–";
+    const seconds = diagnostic.duration_seconds;
+    const duration = seconds == null ? "–" : [
+      Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60,
+    ].map((value) => String(value).padStart(2, "0")).join(":");
+    const timing = Object.hasOwn(diagnostic, "duration_seconds") ?
+      "<div class='reachability-timer'><span>" +
+      (diagnostic.duration_paused && seconds != null
+        ? t("Zuletzt bestätigte Dauer", "Last confirmed duration")
+        : t("Erreichbarkeitsdauer", "Reachability duration")) +
+      "</span><strong>" + duration + "</strong><small>" + t("Erreichbar seit", "Reachable since") +
+      " · " + this._escape(displayTime(diagnostic.since)) + "</small></div>" : "";
+    const lastCheck = active ? "<div class='reachability-last-check'>" +
+      "<ha-icon icon='mdi:clock-check-outline' aria-hidden='true'></ha-icon><small>" +
+      t("Letzte erfolgreiche Prüfung", "Last successful check") + " · " +
+      this._escape(displayTime(diagnostic.last_success)) + "</small></div>" : "";
+    const longReachability = diagnostic.long_reachability ? "<small>" +
+      t("Dein Arbeitsrechner ist seit mehr als 16 Stunden erreichbar. Wenn du ihn auch außerhalb deiner Arbeitszeit eingeschaltet lässt, kannst du in den Homeoffice-Einstellungen zusätzlich eine Arbeitsstatus-Entität hinterlegen.",
+        "Your work computer has been reachable for more than 16 hours. If you also leave it on outside work hours, you can add a work-status entity in your home office settings.") +
+      "</small>" : "";
+    const state = Object.hasOwn(status, diagnostic.status) ? diagnostic.status : "unavailable";
+    const method = active ? t("Aktive IP-Prüfung", "Active IP check") :
+      t("Entitätsbasierte Erkennung", "Entity-based detection");
+    return "<div class='computer-reachability' data-computer-reachability='" + this._escape(calendar.entity_id) +
+      "'><dt>" + t("Rechnererreichbarkeit", "Computer reachability") + "</dt><dd>" +
+      "<div class='reachability-header'><ha-icon class='reachability-monitor' icon='mdi:monitor' aria-hidden='true'></ha-icon>" +
+      "<div class='reachability-device'><strong>" + this._escape(name || "–") + "</strong><small>" + method +
+      (active && diagnostic.address ? " · " + this._escape(diagnostic.address) : "") + "</small></div>" +
+      "<span class='reachability-status " + state + "'>" + this._escape(status[state]) + "</span></div>" +
+      timing + lastCheck + longReachability +
+      (hints[diagnostic.issue] ? "<small>" + hints[diagnostic.issue] + "</small>" : "") + "</dd></div>";
+  }
+
   _configMarkup(calendars) {
     const preferredCalendar = this._preferredCalendarEntity(calendars);
     const locale = this._hass?.locale?.language || "de-DE";
@@ -937,14 +1389,14 @@ class SteuertagePanel extends HTMLElement {
       const rows = [["Person", a.worklog_person_entity],
         ["Homeoffice-Erfassung", homeofficeEnabled ? "Aktiv" : "Deaktiviert"],
         ...(homeofficeEnabled ? [["Home-Zone", a.worklog_home_zone_entity],
-          ["Homeoffice-Gerät", (() => {
-            const entityId = a.worklog_device_tracker || a.worklog_legacy_signal;
+          ...(!a.worklog_computer_reachability ? [["Homeoffice-Gerät", (() => {
+            const entityId = a.worklog_device_tracker || a.worklog_legacy_signal || a.worklog_homeoffice_signal;
             const state = entityId ? this._hass.states[entityId] : null;
             const name = state?.attributes?.friendly_name || entityId || "Nicht eingerichtet";
             return state && ["unknown", "unavailable"].includes(state.state)
               ? name + " (derzeit nicht erreichbar; bei ausgeschaltetem Gerät normal)"
               : name;
-          })()]] : []),
+          })()]] : [])] : []),
         ["Arbeitsstätten (Zonen)", (a.worklog_office_zone_entities || (a.worklog_office_zone_entity ? [a.worklog_office_zone_entity] : [])).join(", ") || "Nicht eingerichtet"],
         ["Arbeitskalender", workCalendar],
         ["Gesetzliche Feiertage", a.worklog_holiday_country
@@ -952,9 +1404,11 @@ class SteuertagePanel extends HTMLElement {
           : "Ausgeblendet"],
         ["Schwellwert", thresholdLabel + " Stunden"]];
       return "<section class='config-card'><div class='config-title'><h3>" + this._escape(this._calendarLabel(calendar)) +
-        "</h3><a class='settings-link' href='/config/integrations/integration/steuertage#config_entry=" + encodeURIComponent(a.worklog_entry_id || "") +
-        "'>Einstellungen öffnen</a></div><dl>" + rows.map(([k,v]) => "<div><dt>" + k + "</dt><dd>" +
-        this._escape(v || "Nicht eingerichtet") + "</dd></div>").join("") + "</dl>" +
+        "</h3>" + (this._hass.user?.is_admin
+          ? "<button type='button' class='settings-link text-button' data-edit-person='" +
+            this._escape(a.worklog_entry_id || "").replaceAll("'", "&#39;") + "'>" +
+            this._settingsText("Person bearbeiten", "Edit person") + "</button>" : "") + "</div><dl>" + rows.map(([k,v]) => "<div><dt>" + k + "</dt><dd>" +
+        this._escape(v || "Nicht eingerichtet") + "</dd></div>").join("") + this._computerReachabilityMarkup(calendar) + this._regularWorkdaysMarkup(calendar) + "</dl>" +
         (issues.length ? "<div class='validation warning'><b>Bitte prüfen</b><ul>" + issues.map((issue) => "<li>" + this._escape(issue) + "</li>").join("") + "</ul></div>" :
         "<p class='validation ok'>Konfiguration und benötigte Entitäten sind verfügbar.</p>") +
         (!(a.worklog_office_zone_entities?.length || a.worklog_office_zone_entity) ? "<p class='muted'>Keine Arbeitszone hinterlegt: Bürotage werden nicht automatisch erkannt.</p>" : "") +
@@ -1042,6 +1496,7 @@ class SteuertagePanel extends HTMLElement {
         mixed: this._isMixedEvent(event),
         officeSiteIds: this._siteIds(event),
         manual: (event.description || "").includes("Manuell geändert"),
+        review: this._requiresReachabilityReview(event),
       }));
   }
 
@@ -1049,6 +1504,7 @@ class SteuertagePanel extends HTMLElement {
     const homeofficeEnabled = this._homeOfficeEnabled();
     const counts = { office: 0, home_office: 0, mixed: 0, business_trip: 0, sick_leave: 0, vacation: 0, needs_review: 0, tracking: 0 };
     rows.forEach((row) => {
+      if (row.review && row.type !== "needs_review") counts.needs_review++;
       if (row.type === "home_office" && !homeofficeEnabled) return;
       if (row.type in counts && row.type !== "mixed") counts[row.type]++;
       if (homeofficeEnabled && row.mixed) counts.mixed++;
@@ -1076,10 +1532,10 @@ class SteuertagePanel extends HTMLElement {
     const person = calendars.length > 1 ? "<label class='person-picker'><span>Auswertung für</span><select data-export-calendar>" + calendars.map((item) =>
       "<option value='" + item.entity_id + "' " + (item.entity_id === this._calendarEntityId ? "selected" : "") + ">" +
       this._escape(this._calendarLabel(item)) + "</option>").join("") + "</select></label>" : "";
-    const openItems = (rows || []).filter((row) => row.type === "needs_review" || row.type === "tracking");
+    const openItems = (rows || []).filter((row) => row.review || row.type === "needs_review" || row.type === "tracking");
     const checklist = rows === null ? "<p>Prüfliste wird geladen …</p>" : openItems.length
       ? "<ul class='checklist'>" + openItems.map((row) => "<li><button class='text-button' data-review-date='" + row.date + "'>" +
-        this._formatDate(row.date) + " · " + this._escape(row.type === "needs_review" ? "Bitte prüfen" : "Erkennung läuft") + "</button></li>").join("") + "</ul>"
+        this._formatDate(row.date) + " · " + this._escape(row.review || row.type === "needs_review" ? this._settingsText("Bitte prüfen", "Review required") : "Erkennung läuft") + "</button></li>").join("") + "</ul>"
       : "<p class='validation ok'>Keine offenen Hinweise zur Prüfung in diesem Zeitraum.</p>";
     const monthly = rows === null ? [] : this._monthlySummary(rows);
     const siteGroups = this._siteBreakdown(rows || []);
@@ -1104,9 +1560,9 @@ class SteuertagePanel extends HTMLElement {
       "<p>Für den gewählten Zeitraum gibt es keine gespeicherten Tage.</p>";
     let table = "<p>Lade gespeicherte Tage …</p>";
     if (rows !== null) table = rows.length ? "<div class='table-wrap'><table><thead><tr><th>Datum</th><th>Erkannter Typ</th><th>Hinweis</th></tr></thead><tbody>" +
-      rows.map((r) => "<tr class='" + (r.type === "needs_review" ? "needs-review" : r.type === "tracking" ? "tracking-row" : "") +
+      rows.map((r) => "<tr class='" + (r.review || r.type === "needs_review" ? "needs-review" : r.type === "tracking" ? "tracking-row" : "") +
       "'><td>" + this._formatDate(r.date) + "</td><td>" + this._escape(r.label) + (r.mixed ? " <span class='mixed-tag'>Mischtag</span>" : "") + (r.manual ? " <span class='manual-tag'>Manuell geändert</span>" : "") +
-      "</td><td>" + (r.type === "needs_review" ? "<button class='text-button' data-review-date='" + r.date + "'>Bitte im Kalender prüfen</button>" :
+      "</td><td>" + (r.review || r.type === "needs_review" ? "<button class='text-button' data-review-date='" + r.date + "'>Bitte im Kalender prüfen</button>" :
       r.type === "tracking" ? "Erkennung noch nicht abgeschlossen" : "—") + "</td></tr>").join("") + "</tbody></table></div>" :
       "<p>Für den gewählten Zeitraum gibt es keine gespeicherten Tage.</p>";
     const disabled = rows === null || this._deletingSite || this._refreshingExport ? "disabled" : "";
@@ -1374,9 +1830,23 @@ class SteuertagePanel extends HTMLElement {
     const siteGroups = this._siteBreakdown(rows);
     const relevantSiteCount = this._relevantSiteCount(siteGroups);
     const siteNames = (ids) => this._siteNames(ids, { includeNumbers: relevantSiteCount > 1 });
-    const siteDetails = siteGroups.map(({ ids, days }) => [
-      siteNames(ids).join(" + ") || "Nicht zugeordnet (Arbeitsstätte)", days,
-    ]);
+    const sites = this._officeSites();
+    const siteDates = new Map(sites.filter((site) => site.active).map((site) => [site.id, new Set()]));
+    const unassignedDates = new Set();
+    for (const row of rows) {
+      if (row.type !== "office" && !(row.type === "home_office" && row.mixed)) continue;
+      if (row.type === "office" && !row.officeSiteIds.length) unassignedDates.add(row.date);
+      for (const id of row.officeSiteIds) {
+        if (!siteDates.has(id)) siteDates.set(id, new Set());
+        siteDates.get(id).add(row.date);
+      }
+    }
+    const siteTable = {
+      headers: ["Nr.", "Arbeitsstätte", "Tage"],
+      values: this._orderedSites(siteDates.keys()).map(({ id, number, name }) =>
+        [number ?? "–", name, siteDates.get(id).size]),
+    };
+    if (unassignedDates.size) siteTable.values.push(["–", "Nicht zugeordnet (Arbeitsstätte)", unassignedDates.size]);
     const statuses = [["Bitte prüfen", counts.needs_review], ["Erkennung läuft", counts.tracking]];
     const notes = homeOffice ? [["Mischtage (im Haupttyp enthalten)", counts.mixed]] : [];
     const days = {
@@ -1385,7 +1855,7 @@ class SteuertagePanel extends HTMLElement {
         date(row.date), row.label, row.manual ? "Manuell" : "Automatisch",
         [
           row.mixed ? "Mischtag" : "",
-          row.type === "needs_review" ? "Bitte im Kalender prüfen" : "",
+          row.review || row.type === "needs_review" ? "Bitte im Kalender prüfen" : "",
           row.type === "tracking" ? "Erkennung noch nicht abgeschlossen" : "",
         ].filter(Boolean).join(" · "),
         row.type === "office" || (row.type === "home_office" && row.mixed)
@@ -1408,7 +1878,8 @@ class SteuertagePanel extends HTMLElement {
       statuses,
       siteGroups,
       hasDayNotes,
-      details: [...notes, ...siteDetails, ...statuses],
+      siteTable,
+      showSiteTable: sites.filter((site) => site.active).length > 1,
       months: {
         headers: ["Monat", ...measures.map(([label]) => label), ...(homeOffice ? ["Mischtage"] : []), "Arbeitstage"],
         values: this._monthlySummary(rows).map((month) => [
@@ -1441,6 +1912,20 @@ class SteuertagePanel extends HTMLElement {
     }
   }
 
+  _exportSummarySections(report) {
+    return [
+      ...(report.showSiteTable ? [{ title: "Arbeitsstättenübersicht", table: report.siteTable }] : []),
+      {
+        title: "Erkennungsstatus",
+        table: { headers: ["Status", "Tage"], values: report.statuses.filter(([, count]) => count > 0) },
+      },
+      {
+        title: "Weitere Kennzahlen",
+        table: { headers: ["Kennzahl", "Tage"], values: report.notes },
+      },
+    ].filter(({ table }) => table.values.length);
+  }
+
   _exportHtml(report, logo) {
     const esc = (value) => this._escape(value);
     const table = ({ headers, values }) => values.length
@@ -1450,26 +1935,29 @@ class SteuertagePanel extends HTMLElement {
           row.map((value) => "<td>" + esc(value) + "</td>").join("") + "</tr>").join("") +
         "</tbody></table></div>"
       : "<p>Keine gespeicherten Tage in diesem Zeitraum.</p>";
+    const summarySections = this._exportSummarySections(report).map(({ title, table: data }) =>
+      "<section><h2>" + esc(title) + "</h2>" + table(data) + "</section>").join("");
     const stats = report.measures.map(([label, value]) =>
       "<div><dt>" + esc(label) + "</dt><dd>" + value + "</dd></div>").join("");
     return "<!doctype html><html lang='de'><head><meta charset='utf-8'>" +
       "<meta name='viewport' content='width=device-width, initial-scale=1'><title>Steuertage · Auswertung</title><style>" +
-      "*{box-sizing:border-box}body{font:15px/1.5 system-ui,sans-serif;margin:0;background:#f5f4f0;color:#242220}" +
+      ":root{color-scheme:light;--bg:#f5f4f0;--fg:#242220;--muted:#5b544b;--panel:#fff;--line:#e4dfd5;--rule:#c8c0b4;--head:#efece5;--stripe:#faf9f6;--accent:#fff0ce;--accent-line:#eac77b}" +
+      "@media screen and (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#201e1b;--fg:#f4efe5;--muted:#c7beb0;--panel:#2b2722;--line:#4f483e;--rule:#62584b;--head:#383027;--stripe:#2a2520;--accent:#49371e;--accent-line:#977347}}" +
+      "*{box-sizing:border-box}body{font:15px/1.5 system-ui,sans-serif;margin:0;background:var(--bg);color:var(--fg)}" +
       "main{max-width:960px;margin:auto;padding:clamp(16px,5vw,48px)}header{display:flex;align-items:center;gap:14px}" +
       "header img{width:48px;height:48px;border-radius:10px}h1,h2,p{margin:0}h1{font-size:28px}h2{font-size:18px}" +
-      ".meta,footer,.details{color:#5b544b}.meta{margin:12px 0 24px}.total{background:#fff0ce;border:1px solid #eac77b;border-radius:12px;padding:12px 16px}" +
+      ".meta,footer,.details{color:var(--muted)}.meta{margin:12px 0 24px}.total{background:var(--accent);border:1px solid var(--accent-line);border-radius:12px;padding:12px 16px}" +
       ".total strong{display:block;font-size:32px;line-height:1.15}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:8px;margin:8px 0}" +
-      ".stats div{background:#fff;border:1px solid #e4dfd5;border-radius:9px;padding:8px 10px}.stats dd{margin:0;font-size:22px;font-weight:700}" +
+      ".stats div{background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:8px 10px}.stats dd{margin:0;font-size:22px;font-weight:700}" +
       "section+section,footer{margin-top:24px}.table-wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;margin-top:6px}" +
-      "th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #e4dfd5}thead{background:#efece5}tbody tr:nth-child(even){background:#faf9f6}" +
-      "footer{padding-top:10px;border-top:1px solid #c8c0b4;font-size:12px}footer p+p{margin-top:4px}" +
+      "th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}thead{background:var(--head)}tbody tr:nth-child(even){background:var(--stripe)}" +
+      "footer{padding-top:10px;border-top:1px solid var(--rule);font-size:12px}footer p+p{margin-top:4px}" +
       "@media print{@page{margin:14mm}body{background:#fff}main{padding:0}.table-wrap{overflow:visible}thead{display:table-header-group}" +
       "h2{break-after:avoid}tr,footer,.stats div,.total{break-inside:avoid}}</style></head><body><main><header>" +
       (logo ? "<img src='" + logo.url + "' alt='' width='48' height='48'>" : "") +
       "<h1>Steuertage · Auswertung</h1></header><p class='meta'>" + esc(report.person) + "<br>" + esc(report.period) +
       " · Erstellt am " + esc(report.generated) + "</p><section aria-label='Gesamtübersicht'><div class='total'>Arbeitstage gesamt<strong>" +
-      report.total + "</strong></div><dl class='stats'>" + stats + "</dl><p class='details'>" +
-      report.details.map(([label, value]) => esc(label) + ": " + value).join(" · ") + "</p></section>" +
+      report.total + "</strong></div><dl class='stats'>" + stats + "</dl></section>" + summarySections +
       "<section><h2>Monatsübersicht</h2>" + table(report.months) + "</section><section><h2>Tagesprotokoll</h2>" +
       table(report.days) + "</section><footer><p>" + esc(report.credit) + "</p><p>" + esc(report.notice) +
       "</p></footer></main></body></html>";
@@ -1542,12 +2030,6 @@ class SteuertagePanel extends HTMLElement {
       text(count, x + 7, y - 32, 16, true);
     });
     y -= 55;
-    for (const line of wrap(report.details.map(([label, value]) => label + ": " + value).join(" · "), bodyWidth, 9)) {
-      if (y < footerTop + 20) startPage();
-      text(line, margin, y, 9);
-      y -= 12;
-    }
-    y -= 13;
 
     const table = (title, { headers, values }, widths) => {
       const rowLines = (cells, bold) => cells.map((value, i) => wrap(value, widths[i] - 12, 9, bold));
@@ -1585,6 +2067,9 @@ class SteuertagePanel extends HTMLElement {
       });
       y -= 24;
     };
+    for (const { title, table: data } of this._exportSummarySections(report)) {
+      table(title, data, data.headers.length === 3 ? [50, bodyWidth - 114, 64] : [bodyWidth - 64, 64]);
+    }
     context.font = "bold 9px Arial";
     const minimumMonthWidths = report.months.headers.map((header) => context.measureText(ascii(header)).width + 18);
     const monthWidthExtra = Math.max(0, bodyWidth - minimumMonthWidths.reduce((sum, width) => sum + width, 0)) /
@@ -1635,27 +2120,32 @@ class SteuertagePanel extends HTMLElement {
     return pdf + "trailer\n<< /Size " + (objects.length + 1) + " /Root 1 0 R >>\nstartxref\n" + xref + "\n%%EOF\n";
   }
 
+  _exportCsv(report) {
+    const cell = (value) => {
+      const text = String(value);
+      const safe = typeof value === "string" && /^[ \t\r\n]*[=+\-@\t\r\n]/.test(text) ? "'" + text : text;
+      return '"' + safe.replaceAll('"', '""') + '"';
+    };
+    return "\ufeff" + [
+      ["Steuertage", report.period, report.person, "Erstellt am " + report.generated],
+      [], ["Gesamtübersicht", "Tage"], ["Arbeitstage gesamt", report.total], ...report.measures, ...report.notes,
+      [], ["Arbeitsstättenübersicht"], report.siteTable.headers, ...report.siteTable.values,
+      [], ["Erkennungsstatus", "Tage"], ...report.statuses,
+      [], ["Tagesprotokoll"], report.days.headers, ...report.days.values,
+      [], [report.credit], ...report.notice.split(/(?<=\.)\s+/).map((line) => ["Hinweis", line]),
+    ].map((row) => row.map(cell).join(";")).join("\r\n");
+  }
+
   async _downloadExport(format) {
     if (this._deletingSite || this._refreshingExport) return;
     const report = this._exportReport();
-    const totals = [["Arbeitstage gesamt", report.total], ...report.measures, ...report.details];
     const person = report.person.normalize("NFC").replace(/[^\p{L}\p{M}\p{N}]+/gu, "-")
       .slice(0, 60).replace(/^-+|-+$/g, "");
     const filename = ["steuertage", person, this._exportFrom, this._exportTo].filter(Boolean).join("-") + "." + format;
     let content;
     let mime = "text/plain;charset=utf-8";
     if (format === "csv") {
-      const cell = (value) => {
-        const text = String(value);
-        const safe = typeof value === "string" && /^[ \t\r\n]*[=+\-@\t\r\n]/.test(text) ? "'" + text : text;
-        return '"' + safe.replaceAll('"', '""') + '"';
-      };
-      content = "\ufeff" + [
-        ["Steuertage", report.period, report.person, "Erstellt am " + report.generated],
-        [], ["Gesamtübersicht", "Tage"], ...totals,
-        [], ["Tagesprotokoll"], report.days.headers, ...report.days.values,
-        [], [report.credit], ["Hinweis", report.notice],
-      ].map((row) => row.map(cell).join(";")).join("\r\n");
+      content = this._exportCsv(report);
       mime = "text/csv;charset=utf-8";
     } else if (format === "txt") {
       const summary = [["Arbeitstage gesamt", report.total], ...report.measures, ...report.notes, ...report.statuses];
@@ -1783,6 +2273,9 @@ class SteuertagePanel extends HTMLElement {
     const title = new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" }).format(this._month);
     const selectedEvent = this._eventForDay(this._selected);
     const monthStats = this._monthStats();
+    const calendarYear = this._month.getFullYear();
+    const annual = this._calendarYearTotals;
+    const yearStats = annual?.year === calendarYear && annual.entityId === this._calendarEntity()?.entity_id ? annual.totals : null;
     const officeSites = this._officeSites();
     const monthSiteIds = new Set(this._events.flatMap((event) => this._type(event) === "office" ? this._siteIds(event) : []));
     const legendSites = officeSites.filter((site) => site.active || monthSiteIds.has(site.id));
@@ -1791,23 +2284,23 @@ class SteuertagePanel extends HTMLElement {
     const showHomeOfficeLegend = homeOfficeEnabled ||
       (this._calendarEntity()?.attributes?.worklog_homeoffice_years || []).includes(this._month.getFullYear());
     const monthStatItems = [
-      { label: "Arbeitstage", value: monthStats.workdays },
-      { label: "Arbeitsstätte", value: monthStats.office },
-      ...(homeOfficeEnabled ? [{ label: "Homeoffice", value: monthStats.homeOffice }] : []),
-      ...(homeOfficeEnabled && monthStats.mixed ? [{ label: "Davon Mischtage", value: monthStats.mixed }] : []),
-      ...(monthStats.businessTrips > 0 ? [{ label: "Dienstreisen", value: monthStats.businessTrips }] : []),
-      { label: "Urlaub", value: monthStats.vacation },
-      { label: "Krankheit", value: monthStats.sick },
+      { label: "Arbeitstage", value: monthStats.workdays, yearValue: yearStats?.workdays },
+      { label: "Arbeitsstätte", color: "office", value: monthStats.office, yearValue: yearStats?.office },
+      ...(homeOfficeEnabled ? [{ label: "Homeoffice", color: "home", value: monthStats.homeOffice, yearValue: yearStats?.homeOffice }] : []),
+      ...(homeOfficeEnabled && monthStats.mixed ? [{ label: "Davon Mischtage", value: monthStats.mixed, yearValue: yearStats?.mixed }] : []),
+      ...(monthStats.businessTrips > 0 ? [{ label: "Dienstreisen", color: "business-trip", value: monthStats.businessTrips, yearValue: yearStats?.businessTrips }] : []),
+      { label: "Urlaub", color: "vacation", value: monthStats.vacation, yearValue: yearStats?.vacation },
+      { label: "Krankheit", color: "sick", value: monthStats.sick, yearValue: yearStats?.sick },
     ];
     const openReviewItems = this._events
       .filter((event) => {
         const date = (event.start || "").slice(0, 10);
         const type = this._type(event);
         return date.startsWith(this._isoDate(this._month).slice(0, 7)) &&
-          (type === "needs_review" || type === "tracking");
+          (type === "needs_review" || type === "tracking" || this._requiresReachabilityReview(event));
       })
       .sort((a, b) => (a.start || "").localeCompare(b.start || ""));
-    const openReviewTypes = new Set(openReviewItems.map((event) => this._type(event)));
+    const openReviewTypes = new Set(openReviewItems.map((event) => this._requiresReachabilityReview(event) ? "needs_review" : this._type(event)));
     const openReviewTitle = openReviewTypes.size > 1
       ? "Erkennung und Prüftage"
       : openReviewTypes.has("tracking") ? "Laufende Erkennung" : "Offene Prüftage";
@@ -1815,7 +2308,7 @@ class SteuertagePanel extends HTMLElement {
       ? "<section class='open-review-card'><div class='open-review-heading'><div><span class='eyebrow'>DIESER MONAT</span><strong>" + openReviewTitle + "</strong></div><span class='open-review-count'>" + openReviewItems.length + "</span></div><div class='open-review-days'>" +
         openReviewItems.slice(0, 8).map((event) => {
           const date = (event.start || "").slice(0, 10);
-          const type = this._type(event);
+          const type = this._requiresReachabilityReview(event) ? "needs_review" : this._type(event);
           return "<button class='review-day-chip " + (type === "needs_review" ? "needs-review" : "tracking") + "' data-review-date='" + date + "'><span>" +
             this._formatDate(date) + "</span><small>" + (type === "needs_review" ? "Bitte prüfen" : TRACKING_STATUS_LABEL) + "</small></button>";
         }).join("") +
@@ -1826,9 +2319,6 @@ class SteuertagePanel extends HTMLElement {
     const automaticSelection = !selectedEvent ||
       !(selectedEvent.description || "").includes("Manuell geändert zu:");
     const selectedType = automaticSelection ? "automatic" : detectedType;
-    const detectedLabel = detectedType === "tracking" ? TRACKING_STATUS_LABEL : this._label(detectedType);
-    const selectedTypeLabel = (detectedType ? detectedLabel : "Noch kein Eintrag") +
-      (this._isMixedEvent(selectedEvent) ? " · Mischtag" : "");
     const selectedDates = this._selectedDates || new Set(this._selected ? [this._selected] : []);
     const selectedDateCount = selectedDates.size;
     const holidayRegion = this._holidayRegion();
@@ -1837,6 +2327,7 @@ class SteuertagePanel extends HTMLElement {
       ? "<p class='selection-status'>Feiertag · " + this._escape(holidayDates[this._selected]) + "</p>"
       : "";
     const rangeWeekdays = this._rangeWeekdays();
+    const regularWorkdays = this._regularWorkdays();
     const editHistory = this._editHistoryForCurrentPerson();
     const historyButtonsMarkup = "<div class='calendar-history-controls' aria-label='Kalenderänderungen'>" +
       "<button type='button' class='history-button' data-action='undo' aria-label='Rückgängig' title='Rückgängig' " +
@@ -1845,7 +2336,10 @@ class SteuertagePanel extends HTMLElement {
       (!editHistory.redo.length || this._busy ? "aria-disabled='true'" : "") + "><span class='history-symbol' aria-hidden='true'>↷</span></button></div>";
     const monthStatsRows = Math.ceil(monthStatItems.length / 2);
     const monthStatsMarkup = "<div class='stats calendar-month-stats' style='--month-stat-rows:" + monthStatsRows + "'>" +
-      monthStatItems.map((item) => "<div class='stat'><span>" + item.label + "</span><strong>" + item.value + "</strong></div>").join("") +
+      monthStatItems.map((item) => "<div class='stat'" + (item.color ? " data-stat-color='" + item.color + "'" : "") +
+        "><span>" + item.label + "</span><strong>" + item.value + "</strong>" +
+        "<div class='calendar-year-stat'" + (item.yearValue == null ? " aria-hidden='true'" : "") + "><small>" +
+        this._settingsText("Im Jahr ", "In ") + calendarYear + "</small><b>" + (item.yearValue ?? "") + "</b></div></div>").join("") +
       "</div>";
     const weekdayOrder = [1, 2, 3, 4, 5, 6, 0];
     const selectionCountLabel = selectedDateCount + (selectedDateCount === 1 ? " Tag ausgewählt" : " Tage ausgewählt");
@@ -1872,11 +2366,12 @@ class SteuertagePanel extends HTMLElement {
       const fullName = this._escape(fullDayNames.format(weekday)).replaceAll("'", "&#39;");
       headers += "<button type='button' class='weekday range-weekday" + weekendLabel + (active ? " active" : "") +
         "' data-range-weekday='" + day + "' aria-pressed='" + active + "' aria-label='" +
-        fullName + " für Bereichsauswahl'>" + this._escape(dayNames.format(weekday)) +
-        "<span class='weekday-check' aria-hidden='true'>✓</span></button>";
+        fullName + this._settingsText(" für Mehrfachauswahl", " for multiple selection") +
+        "'><span class='range-weekday-name'>" + this._escape(fullDayNames.format(weekday)) + "</span></button>";
       mobileWeekdayHeaders += "<div class='weekday mobile-weekday" + weekendLabel + "'>" + this._escape(dayNames.format(weekday)) + "</div>";
     }
     let cells = "";
+    let showNonWorkdayLegend = false;
     for (let i = 0; i < 42; i++) {
       const d = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i);
       const iso = this._isoDate(d);
@@ -1888,13 +2383,19 @@ class SteuertagePanel extends HTMLElement {
       const mixedDay = this._isMixedEvent(event);
       const siteIds = type === "office" && showSiteNumbers ? this._siteIds(event) : [];
       const siteMarks = this._orderedSites(siteIds).map((site) => this._siteNumber(site)).join("");
-      const cls = ["day", holidayTitle ? "holiday" : "", isWeekend ? "weekend" : "", type ? "type-" + type : "", manuallyChanged ? "manual" : "", mixedDay ? "mixed" : "", d.getMonth() !== this._month.getMonth() ? "outside" : "", iso === todayIso ? "today" : "", iso === this._selected ? "selected" : "", selectedDates.has(iso) ? "range-selected" : ""].filter(Boolean).join(" ");
-      cells += "<button class='" + cls + "' data-date='" + iso + "'" +
+      const outsideSchedule = !regularWorkdays.has(d.getDay());
+      const manualWorkday = outsideSchedule && this._isManualWorkday(event, type);
+      const markNonWorkday = outsideSchedule && !manualWorkday;
+      showNonWorkdayLegend ||= markNonWorkday;
+      const cls = ["day", markNonWorkday ? "non-workday" : "", manualWorkday ? "manual-non-workday" : "",
+        !rangeWeekdays.has(d.getDay()) ? "weekday-filtered" : "", holidayTitle ? "holiday" : "", isWeekend ? "weekend" : "", type ? "type-" + type : "", manuallyChanged ? "manual" : "", mixedDay ? "mixed" : "", d.getMonth() !== this._month.getMonth() ? "outside" : "", iso === todayIso ? "today" : "", iso === this._selected ? "selected" : "", selectedDates.has(iso) ? "range-selected" : ""].filter(Boolean).join(" ");
+      cells += "<button class='" + cls + "' data-date='" + iso + "' data-weekday='" + d.getDay() + "'" +
         (holidayTitle ? " title='" + holidayTitle + "'" : "") +
         " aria-label='" + this._formatDate(iso) + (event ? ": " + this._label(type) : "") +
         (mixedDay ? ", Mischtag" : "") + (siteIds.length ? ", " + this._escape(this._siteNames(siteIds).join(", ")).replaceAll("'", "&#39;") : "") + (manuallyChanged ? ", manuell geändert" : "") +
         (holidayTitle ? ", " + holidayTitle : "") + "'>" +
         (siteMarks ? "<span class='office-site-mark' title='" + this._escape(this._siteNames(siteIds).join(", ")).replaceAll("'", "&#39;") + "' aria-hidden='true'>" + siteMarks + "</span>" : "") +
+        (markNonWorkday ? "<span class='non-workday-mark' aria-hidden='true'></span>" : "") +
         "<span class='day-number'>" + d.getDate() + "</span>" +
         (holidayTitle ? "<span class='holiday-symbol holiday-mark' aria-hidden='true'>F</span>" : "") + (mixedDay ? "<span class='mixed-mark' aria-hidden='true'>M</span>" : "") + (manuallyChanged ? "<span class='manual-mark' title='Manuell geändert' aria-hidden='true'>✦</span>" : "") + "</button>";
     }
@@ -1927,18 +2428,14 @@ class SteuertagePanel extends HTMLElement {
           return "<li><time>" + this._escape(displayTime) + "</time> · " + who + ": " + from + " → " + to + siteChange + "</li>";
         }).join("") + "</ul></details>"
       : "";
-    const orderedSelectedDates = [...selectedDates].sort();
-    const numericDate = (date) => this._formatDate(date, {
-      day: "2-digit", month: "2-digit", year: "numeric",
-    });
-    const selectionTitle = selectedDateCount > 1
-      ? numericDate(orderedSelectedDates[0]) + " bis " + numericDate(orderedSelectedDates.at(-1))
-      : this._formatDate(this._selected);
+    const typeDots = { office: "office-dot", home_office: "home-dot", business_trip: "business-trip-dot",
+      vacation: "vacation-dot", sick_leave: "sick-dot", no_work: "no-work-dot" };
     const typeButton = (type, label, icon) =>
       "<button type='button' class='type-option " + (selectedType === type ? "selected-type" : "") +
       "' data-type='" + type + "'" + (this._busy ? " aria-disabled='true'" : "") + " aria-pressed='" + (selectedType === type ? "true" : "false") + "'>" +
       "<span class='type-symbol' aria-hidden='true'>" + icon + "</span><span class='type-label'>" + label +
-      "</span>" + (selectedType === type ? "<span class='type-check' aria-hidden='true'>✓</span>" : "") + "</button>";
+      "</span>" + (selectedType === type ? "<span class='type-check' aria-hidden='true'>✓</span>" : "") +
+      "<i class='legend-dot type-legend-dot " + typeDots[type] + "' aria-hidden='true'></i></button>";
     const typeButtons = [
       typeButton("office", "Arbeitsstätte", "<svg viewBox='0 0 24 24' focusable='false' aria-hidden='true'><path d='M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5A2.5 2.5 0 1 1 12 6a2.5 2.5 0 0 1 0 5.5z'/></svg>"),
       ...(homeOfficeEnabled ? [typeButton("home_office", "Homeoffice", "⌂")] : []),
@@ -1971,8 +2468,9 @@ class SteuertagePanel extends HTMLElement {
         "</fieldset>" : "";
     const selectedPanelMarkup = this._selected
       ? "<section class='selection-card' aria-label='Tagestyp ändern'>" +
-        "<header class='selection-card-header'><h3>" + this._escape(selectionTitle + (selectedDateCount === 1 ? " - " + selectedTypeLabel : "")) + "</h3>" +
-        (selectedDateCount > 1 ? "<span class='selection-count'>" + selectedDateCount + " Tage</span>" : "") + "</header>" +
+        "<header class='selection-card-header'><h3>" + this._escape(this._selectionTitle(selectedDates)) + "</h3>" +
+        "<span class='selection-status'" + (selectedDateCount === 1 ? ">" +
+          this._escape(this._selectionTypeLabel(selectedEvent, detectedType)) : " hidden>") + "</span></header>" +
         "<div class='selection-tools'><button type='button' class='automatic-button" +
         (selectedType === "automatic" ? " selected-type" : "") + "' data-type='automatic'" +
         (this._busy ? " aria-disabled='true'" : "") + " aria-pressed='" + (selectedType === "automatic") +
@@ -1981,6 +2479,8 @@ class SteuertagePanel extends HTMLElement {
         "<span class='automatic-title-reset'>Zurück zur Automatik</span></span>" +
         "<span class='automatic-standard'>Standard</span></button>" + rangeMarkup + "</div>" +
         "<div class='type-options' role='group' aria-label='Tagestyp manuell festlegen'>" + typeButtons + "</div>" + sitePickerMarkup +
+        (selectedDateCount === 1 && this._requiresReachabilityReview(selectedEvent)
+          ? "<p>" + this._settingsText("Der Arbeitsrechner war ungewöhnlich lange erreichbar. Prüfe den Tag und wähle den passenden Tagestyp.", "The work computer was reachable for an unusually long time. Review the day and select the correct day type.") + "</p>" : "") +
         selectedHoliday +
         (selectedHistoryMarkup ? "<div class='selection-history'>" + selectedHistoryMarkup + "</div>" : "") +
         "<p class='message' role='status'" + (this._message ? "" : " hidden") + ">" + this._escape(this._message) + "</p></section>"
@@ -1997,15 +2497,22 @@ class SteuertagePanel extends HTMLElement {
       "<button class='today-nav' data-action='today' aria-label='Zum heutigen Datum springen'>Heute</button>" +
       "<button class='month-nav' data-action='next' aria-label='Nächster Monat'>›</button></div></div></div>" +
       monthStatsMarkup + "</div>";
+    const nonWorkdayLegend = showNonWorkdayLegend
+      ? "<span title='" + this._settingsText("Dieser Wochentag gehört nicht zu deinen regulären Arbeitstagen.",
+        "This weekday is outside your regular work schedule.") +
+        "'><i class='non-workday-legend-mark' aria-hidden='true'>15<i class='non-workday-mark'></i></i>" +
+        this._settingsText("Kein regulärer Arbeitstag", "Non-regular workday") + "</span>" : "";
     const siteLegendMarkup = showSiteNumbers
       ? "<div class='office-site-legend'><strong>Arbeitsstandorte</strong><div>" +
         this._siteNames(legendSites.map((site) => site.id), { markup: true }).join("") + "</div>" +
         "</div>" : "";
     const content = tab === "calendar"
       ? (this._calendarEntity() ? "<ha-card class='calendar-view'>" + calendarTabs + calendarHeaderMarkup +
-        openReviewMarkup + rangeFilterMarkup + "<div class='grid'>" + headers + mobileWeekdayHeaders + cells + "</div>" +
+        openReviewMarkup + rangeFilterMarkup + "<p class='weekday-filter-hint'><ha-icon icon='mdi:filter-outline' aria-hidden='true'></ha-icon>" +
+        this._settingsText("Wochentage für die Mehrfachauswahl ein- oder ausschließen", "Include or exclude weekdays for multiple selection") +
+        "</p><div class='grid'>" + headers + mobileWeekdayHeaders + cells + "</div>" +
         selectedPanelMarkup + (selectedPanelMarkup ? "" :
-          "<div class='calendar-legend'><div class='legend-status'><strong>Legende</strong><span><i class='legend-dot office-dot'></i>Arbeitsstätte</span>" + (showHomeOfficeLegend ? "<span><i class='legend-dot home-dot'></i>Homeoffice</span>" : "") + "<span><i class='legend-dot business-trip-dot'></i>Dienstreise</span><span><i class='legend-dot vacation-dot'></i>Urlaub</span><span><i class='legend-dot sick-dot'></i>Krankheit</span><span><i class='legend-dot no-work-dot'></i>Kein Arbeitstag</span><span class='legend-divider' aria-hidden='true'></span><span class='legend-pulse'><i class='legend-dot tracking-dot'></i>Erkennung läuft</span><span><i class='mixed-legend-mark'>M</i>Mischtag</span>" + (holidayRegion ? "<span><i class='holiday-symbol' aria-hidden='true'>F</i>Feiertag</span>" : "") + "<span><i class='manual-legend-mark' aria-hidden='true'>✦</i>Manuell geändert</span></div>" + siteLegendMarkup + "</div>") + "<p class='muted calendar-help calendar-help-desktop'>Für einzelne Tage nutze ⌘ (Mac) oder Strg (Windows/Linux) mit Klick oder schalte „Mehrfachauswahl“ ein. Einen Zeitraum markierst du durch Ziehen oder mit Umschalt-Klick. Die Wochentage im Kalenderkopf filtern nur Zeiträume; „Wochenende auslassen“ und „Alle Tage“ setzen diese Filter. Feiertage bleiben enthalten. Änderungen kannst du mit ↶ zurücknehmen und mit ↷ wiederholen.</p><p class='muted calendar-help calendar-help-mobile'>Tippe auf „Mehrfachauswahl“ und wähle Tage einzeln aus. Mit „Auswahl aufheben“ beendest du den Modus und entfernst die Markierungen. Feiertage bleiben auswählbar. ↶ und ↷ nehmen Änderungen zurück oder wiederholen sie.</p></ha-card>" : calendars.length > 1 ? "<ha-card>" + calendarTabs + "<p>Bitte wähle eine Person aus, um den Kalender zu öffnen.</p></ha-card>" : "<ha-card><p>Es ist noch keine Person für Steuertage eingerichtet.</p></ha-card>")
+          "<div class='calendar-legend'><div class='legend-status'><strong>Legende</strong><span><i class='legend-dot office-dot'></i>Arbeitsstätte</span>" + (showHomeOfficeLegend ? "<span><i class='legend-dot home-dot'></i>Homeoffice</span>" : "") + "<span><i class='legend-dot business-trip-dot'></i>Dienstreise</span><span><i class='legend-dot vacation-dot'></i>Urlaub</span><span><i class='legend-dot sick-dot'></i>Krankheit</span><span><i class='legend-dot no-work-dot'></i>Kein Arbeitstag</span>" + nonWorkdayLegend + "<span class='legend-divider' aria-hidden='true'></span><span class='legend-pulse'><i class='legend-dot tracking-dot'></i>Erkennung läuft</span><span><i class='mixed-legend-mark'>M</i>Mischtag</span>" + (holidayRegion ? "<span><i class='holiday-symbol' aria-hidden='true'>F</i>Feiertag</span>" : "") + "<span><i class='manual-legend-mark' aria-hidden='true'>✦</i>Manuell geändert</span></div>" + siteLegendMarkup + "</div>") + "<p class='muted calendar-help calendar-help-desktop'>Für einzelne Tage nutze ⌘ (Mac) oder Strg (Windows/Linux) mit Klick oder schalte „Mehrfachauswahl“ ein. Einen Zeitraum markierst du durch Ziehen oder mit Umschalt-Klick. Die Wochentage im Kalenderkopf filtern nur Zeiträume; „Wochenende auslassen“ und „Alle Tage“ setzen diese Filter. Feiertage bleiben enthalten. Änderungen kannst du mit ↶ zurücknehmen und mit ↷ wiederholen.</p><p class='muted calendar-help calendar-help-mobile'>Tippe auf „Mehrfachauswahl“ und wähle Tage einzeln aus. Mit „Auswahl aufheben“ beendest du den Modus und entfernst die Markierungen. Feiertage bleiben auswählbar. ↶ und ↷ nehmen Änderungen zurück oder wiederholen sie.</p></ha-card>" : calendars.length > 1 ? "<ha-card>" + calendarTabs + "<p>Bitte wähle eine Person aus, um den Kalender zu öffnen.</p></ha-card>" : "<ha-card><p>Es ist noch keine Person für Steuertage eingerichtet.</p></ha-card>")
       : tab === "config" ? this._configMarkup(calendars) : this._exportMarkup(calendars);
     const buttonHoverStyles = `
       @media (hover: hover) {
@@ -2040,6 +2547,70 @@ class SteuertagePanel extends HTMLElement {
         .tabs button:enabled:hover { font-weight: 650; }
         .person-tab:enabled:hover { font-weight: 600; }
       }
+        .person-settings-form, .person-settings-group:not([hidden]) {
+          display: grid; gap: 12px;
+        }
+        .person-settings-form label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+        .person-settings-form input:not([type="checkbox"]), .person-settings-form select {
+          box-sizing: border-box; max-width: 100%; padding: 8px; border-radius: 8px;
+          color: var(--primary-text-color); background: var(--card-background-color);
+          border: 1px solid var(--divider-color); font: inherit;
+        }
+        .person-settings-section { min-inline-size: 0; margin: 0; padding: 12px; border: 1px solid var(--divider-color); border-radius: 8px; }
+        .person-settings-section legend { padding-inline: 5px; font-weight: 650; }
+        .person-settings-help { margin: 0; color: var(--secondary-text-color); font-size: 13px; line-height: 1.5; }
+        [data-reachability-field] .person-settings-help { margin-block: 6px; }
+        .config-card dl > .computer-reachability {
+          grid-column: 1 / -1;
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .computer-reachability dd { display: grid; gap: 8px; }
+        .computer-reachability small { color: var(--steuertage-muted, var(--secondary-text-color)); }
+        .reachability-header { display: flex; flex-wrap: wrap; align-items: start; gap: 6px 10px; }
+        .reachability-monitor { --mdc-icon-size: 22px; color: var(--secondary-text-color); flex: none; }
+        .reachability-device { display: grid; flex: 1 1 8rem; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+        .reachability-status {
+          display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; margin-inline-start: auto;
+          white-space: nowrap; color: var(--secondary-text-color); font-size: 12px; font-weight: 650;
+        }
+        .reachability-status::before {
+          content: ""; flex: 0 0 6px; height: 6px; border-radius: 50%; background: currentColor;
+        }
+        .reachability-status.reachable { color: var(--success-color, #43a047); }
+        @media (prefers-reduced-motion: no-preference) {
+          .reachability-status.reachable::before { animation: reachability-pulse 3s ease-in-out infinite; }
+        }
+        @keyframes reachability-pulse {
+          0%, 100% { opacity: 1; transform: scale(1); }
+          50% { opacity: .7; transform: scale(1.25); }
+        }
+        .reachability-status.unavailable { color: var(--warning-color, #9e6500); }
+        .reachability-timer {
+          display: grid; gap: 2px; padding: 8px 10px; border-radius: 8px;
+          background: color-mix(in srgb, var(--primary-text-color) 6%, transparent);
+        }
+        .reachability-timer > span { color: var(--secondary-text-color); font-size: 12px; }
+        .reachability-timer strong { font-size: 26px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+        .reachability-last-check { display: flex; align-items: baseline; gap: 6px; }
+        .reachability-last-check ha-icon { --mdc-icon-size: 14px; align-self: center; flex: none; color: var(--secondary-text-color); }
+        @media (max-width: 460px) {
+          .reachability-header { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+          .reachability-status { grid-column: 1 / -1; justify-self: end; }
+        }
+        .person-office-select { display: none; }
+        .person-office-checkboxes { display: grid; gap: 6px; max-height: 132px; overflow: auto;
+          min-inline-size: 0; margin: 0; border: 1px solid var(--divider-color); border-radius: 8px; }
+        .person-office-checkboxes label { cursor: pointer; }
+        .person-office-checkboxes input { accent-color: var(--primary-color); }
+        .person-settings-form ha-entity-picker { display: block; width: 100%; }
+        @media (max-width: 650px) {
+          .person-office-checkboxes { display: none; }
+          .person-office-select { display: block; }
+          .person-settings-form, .person-settings-group:not([hidden]) { gap: 16px; }
+          .person-settings-form label { line-height: 1.5; row-gap: 8px; }
+          .person-settings-section { padding: 14px 12px; }
+        }
+        .person-settings-form button[data-workday] { min-height: 36px; }
     `;
     const headerStyles = `
       .top-actions .top-action {
@@ -2111,8 +2682,8 @@ class SteuertagePanel extends HTMLElement {
         gap: 8px;
       }
       .selection-card-header h3 { margin: 0; font-size: 15px; font-weight: 600; }
-      .selection-count, .selection-status { color: var(--secondary-text-color); font-size: 12px; }
-      .selection-count { white-space: nowrap; }
+      .selection-status { color: var(--secondary-text-color); font-size: 12px; }
+      .selection-card-header .selection-status { text-align: end; }
       .selection-status, .selection-card .message { margin: 0; }
       .selection-history .change-history { margin: 0; }
       .type-options {
@@ -2380,11 +2951,10 @@ class SteuertagePanel extends HTMLElement {
         display: flex;
         align-items: center;
         justify-content: center;
-        gap: 2px;
         min-width: 0;
         min-height: 36px;
         padding: 5px 2px;
-        border: 1px solid var(--steuertage-divider, var(--divider-color));
+        border: 2px solid var(--steuertage-divider, var(--divider-color));
         border-radius: 8px;
         background: var(--steuertage-card-background, var(--card-background-color));
         color: var(--steuertage-muted, var(--secondary-text-color));
@@ -2393,13 +2963,122 @@ class SteuertagePanel extends HTMLElement {
         font-weight: 650;
         cursor: pointer;
       }
-      .calendar-view .weekday.range-weekday.active {
-        border-color: color-mix(in srgb, var(--primary-color) 45%, var(--steuertage-divider, var(--divider-color)));
-        background: color-mix(in srgb, var(--primary-color) 11%, var(--steuertage-card-background, var(--card-background-color)));
-        color: var(--steuertage-text, var(--primary-text-color));
+      .range-weekday-name {
+        min-inline-size: 0;
+        overflow-wrap: anywhere;
+        text-align: center;
+        font-size: 13px;
+        line-height: 1.2;
       }
-      .weekday-check { visibility: hidden; color: var(--primary-color); font-size: 12px; line-height: 1; }
-      .weekday.range-weekday.active .weekday-check { visibility: visible; }
+      .calendar-view .weekday.range-weekday.active {
+        --weekday-active-border: var(--accent-color, var(--primary-color));
+        box-shadow: inset 0 0 0 1px var(--weekday-active-border);
+        background: color-mix(in srgb, var(--primary-color) 11%, var(--steuertage-card-background, var(--card-background-color)));
+        color: color-mix(in srgb, var(--primary-color) 70%, var(--primary-text-color));
+      }
+      .calendar-view .grid { position: relative; }
+      .weekday-filter-hint { display: flex; align-items: center; justify-content: flex-end; gap: 5px;
+        margin: 0 0 6px; text-align: end; color: var(--secondary-text-color); font-size: 12px; }
+      .weekday-filter-hint ha-icon { --mdc-icon-size: 15px; flex: none; }
+      .settings-link.text-button[data-edit-person] {
+        box-sizing: border-box; justify-content: center; min-height: 36px;
+        padding: 8px 12px; line-height: 1.25;
+      }
+      .config-card dl > .regular-workdays-card {
+        grid-column: 1 / -1;
+        grid-template-columns: minmax(0, 1fr);
+        container-type: inline-size;
+      }
+      .regular-workdays { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+      .regular-workday { min-inline-size: 0; text-align: center; white-space: nowrap; padding: 2px 3px; border-radius: 6px;
+        border: 1px solid var(--divider-color); color: var(--secondary-text-color); }
+      .regular-workday.active { border-color: var(--primary-color);
+        background: color-mix(in srgb, var(--primary-color) 11%, transparent);
+        color: color-mix(in srgb, var(--primary-color) 70%, var(--primary-text-color)); }
+      .regular-workday-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      @container (max-width: 280px) {
+        .regular-workdays { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+        .regular-workday { grid-column: span 2; }
+        .regular-workday:nth-child(5) { grid-column: 2 / span 2; }
+      }
+      .type-option[data-type] { position: relative; }
+      .type-option .type-legend-dot { position: absolute; inset-inline-end: 8px; top: 50%; translate: 0 -50%; pointer-events: none; }
+      .type-option[data-type] .type-check { margin-inline-end: 15px; }
+      :host { --steuertage-business-trip-color: #943875; }
+      .calendar-month-stats .calendar-year-stat { display: none; }
+      @media (min-width: 651px) {
+        .calendar-month-stats .stat {
+          display: grid;
+          grid-template-rows: 1fr auto auto;
+          gap: 0;
+          padding: 0;
+          overflow: hidden;
+        }
+        .calendar-month-stats .stat > :is(span, strong) { padding-inline: 12px; }
+        .calendar-month-stats .stat > span { padding-top: 10px; }
+        .calendar-month-stats .stat > strong { padding-block: 4px 8px; }
+        .calendar-month-stats [data-stat-color='office'] { --calendar-stat-color: var(--info-color, #039be5); }
+        .calendar-month-stats [data-stat-color='home'] { --calendar-stat-color: var(--success-color, #43a047); }
+        .calendar-month-stats [data-stat-color='business-trip'] { --calendar-stat-color: var(--steuertage-business-trip-color); }
+        .calendar-month-stats [data-stat-color='vacation'] { --calendar-stat-color: var(--warning-color, #fbc02d); }
+        .calendar-month-stats [data-stat-color='sick'] { --calendar-stat-color: var(--error-color, #db4437); }
+        .calendar-month-stats .calendar-year-stat {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 4px;
+          min-height: 14px;
+          padding: 3px 12px;
+          background: color-mix(in srgb, var(--calendar-stat-color, var(--secondary-text-color)) 17%, transparent);
+          color: var(--secondary-text-color);
+          font-size: 11px;
+          line-height: 14px;
+        }
+        .calendar-year-stat small { font-size: 10px; }
+        .calendar-year-stat[aria-hidden='true'] { visibility: hidden; }
+        .day.mixed .mixed-mark { right: 9px; bottom: 9px; }
+        .day.manual .manual-mark { top: 8px; right: 9px; }
+        .day.manual .office-site-mark { margin-inline-end: 14px; }
+      }
+      @media (max-width: 650px) {
+        .day.mixed .mixed-mark { right: 5px; bottom: 5px; }
+      }
+      @media (max-width: 360px) {
+        .day.mixed.holiday .holiday-mark { translate: -4px 0; }
+      }
+      .frontend-update {
+        display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+        gap: 8px 16px; margin: 0 0 16px; padding: 10px 12px;
+        border: 1px solid var(--steuertage-divider, var(--divider-color)); border-radius: 12px;
+        background: var(--steuertage-card-background, var(--card-background-color)); font-size: 13px;
+      }
+      .frontend-update[hidden] { display: none; }
+      .frontend-update p { margin: 3px 0 0; color: var(--secondary-text-color); }
+      .non-workday-legend-mark {
+        display: inline-grid; place-items: center; position: relative; flex: none;
+        width: 14px; height: 14px; border: 1px solid currentColor;
+        border-radius: 4px; font-size: 9px; font-style: normal; font-weight: 600;
+        color: var(--secondary-text-color, #757575); opacity: .9;
+      }
+      :is(.day, .non-workday-legend-mark) .non-workday-mark {
+        position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+        background: linear-gradient(to bottom right, transparent calc(50% - .6px),
+          color-mix(in srgb, currentColor 28%, transparent) 50%, transparent calc(50% + .6px));
+      }
+      .non-workday-legend-mark .non-workday-mark {
+        background: linear-gradient(to bottom right, transparent calc(50% - .9px),
+          color-mix(in srgb, currentColor 70%, transparent) 50%, transparent calc(50% + .9px));
+      }
+      @media (min-width: 651px) {
+        .day[data-weekday] { transition: opacity .2s ease; }
+        .day.weekday-filtered:not(.manual-non-workday) { opacity: var(--steuertage-muted-day-opacity); }
+      }
+      .weekday-column-flash {
+        position: absolute; inset: 0; pointer-events: none; z-index: 4;
+        background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--primary-color) 15%, transparent) 24%,
+          color-mix(in srgb, var(--primary-color) 15%, transparent) 76%, transparent);
+      }
+      @media (max-width: 650px) { .weekday-filter-hint, .weekday-column-flash { display: none; } }
       .mobile-range-heading, .mobile-multi-toggle, .calendar-view .mobile-weekday { display: none; }
       @media (max-width: 650px) {
         .calendar-view .range-filter { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; margin: 10px 0 12px; }
@@ -2450,9 +3129,9 @@ class SteuertagePanel extends HTMLElement {
     `;
     // Keep the stylesheet mounted so replacing the view cannot reset its scroll container.
     if (!this._styles.textContent) {
-      this._styles.textContent = ":host{display:block;height:100vh;height:100dvh;overflow-y:auto;overscroll-behavior:contain;overflow-anchor:none;color:var(--steuertage-text,var(--primary-text-color,#202124));background:var(--steuertage-page-background,var(--lovelace-background,var(--primary-background-color,#f5f6f8)));background-attachment:fixed;min-height:100vh;font-family:var(--paper-font-body1_-_font-family,Roboto,Noto,sans-serif)}.page{max-width:1050px;margin:auto;padding:24px}.top{display:flex;align-items:center;gap:14px;margin-bottom:18px;padding:12px 16px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:16px;background:var(--steuertage-card-background,var(--card-background-color));box-shadow:var(--ha-card-box-shadow,0 1px 3px rgba(0,0,0,.06))}.top .top-info-button{margin-left:auto;flex:0 0 36px}.app-mark{width:46px;height:46px;flex:0 0 46px;overflow:hidden;border-radius:12px}.app-mark img{width:100%;height:100%;object-fit:contain}.developer-credit a{color:inherit;text-decoration:none}.developer-credit a:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}.brand-meta{display:flex;gap:6px;margin-top:5px;color:var(--steuertage-muted,var(--secondary-text-color));font-size:11px}.brand{display:grid;gap:2px}.top h1{font-size:24px;font-weight:500;margin:0}.brand p{margin:0;color:var(--secondary-text-color);font-size:14px}.tabs{display:flex;gap:8px;flex-wrap:wrap;padding:5px;margin:0 0 20px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background));box-shadow:var(--ha-card-box-shadow,0 1px 2px rgba(0,0,0,.05))}.tabs button,.actions button,.month-nav,.today-nav,.multi-select-toggle,.clear-selection{font:inherit;color:var(--primary-text-color);background:var(--ha-card-background,var(--card-background-color,Canvas));border:1px solid var(--divider-color);border-radius:8px;padding:9px 14px;cursor:pointer}.tabs button{border:0;background:transparent}.tabs button.active{color:var(--primary-color);border-color:var(--primary-color);background:var(--steuertage-card-background,var(--card-background-color));box-shadow:0 1px 4px rgba(0,0,0,.12);font-weight:650}.multi-select-toggle[aria-pressed='true']{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color);font-weight:600}.selection-mode-controls{display:flex;align-items:center;gap:8px;flex:none}.clear-selection{color:var(--secondary-text-color);background:transparent}.clear-selection[hidden]{display:none}.actions button.selected-type{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color);font-weight:600;box-shadow:0 0 0 2px var(--primary-color)}.export-check{padding:8px 12px;margin:0 0 14px}.export-check h3{font-size:15px;margin:0 0 4px}.export-check .validation.ok{color:var(--success-color,#2e7d32);font-size:13px;margin:0}.export-check.has-issues{border:1px solid var(--error-color);background:var(--ha-card-background,var(--card-background-color))}.export-check.has-issues h3{color:var(--error-color)}.preset-row{display:flex;flex-wrap:wrap;gap:8px;grid-column:1/-1}.actions button.selected-type{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color);font-weight:600;box-shadow:0 0 0 2px var(--primary-color)}.export-check{padding:8px 12px;margin:0 0 14px}.export-check h3{font-size:15px;margin:0 0 4px}.export-check .validation.ok{color:var(--success-color,#2e7d32);font-size:13px;margin:0}.preset-row{display:flex;flex-wrap:wrap;gap:8px;grid-column:1/-1}.view-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin:0 0 20px}.view-header h2{font-size:26px;line-height:1.2;font-weight:650;margin:2px 0 7px;letter-spacing:-.02em}.view-header p{margin:0;color:var(--steuertage-muted,var(--secondary-text-color));font-size:14px;line-height:1.5}.eyebrow{display:block;color:var(--primary-color);font-size:11px;font-weight:700;letter-spacing:.09em;margin-bottom:4px}.header-badge{border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:999px;padding:7px 11px;color:var(--steuertage-muted,var(--secondary-text-color));font-size:12px;white-space:nowrap}.header-actions{display:flex;align-items:center;gap:8px}.info-icon-button,.dialog-close-button{display:grid;place-items:center;width:36px;height:36px;padding:0;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:50%;background:var(--steuertage-card-background,var(--card-background-color));color:var(--steuertage-text,var(--primary-text-color));font:inherit;font-size:20px;line-height:1;cursor:pointer}.info-icon-button:focus-visible,.dialog-close-button:focus-visible{border-color:var(--primary-color);outline:2px solid var(--primary-color);outline-offset:2px}.config-info-dialog{width:min(620px,calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:86vh;margin:auto;padding:0;overflow:auto;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:18px;background:var(--steuertage-card-background,var(--card-background-color,#fff));color:var(--steuertage-text,var(--primary-text-color));box-shadow:0 18px 60px rgba(0,0,0,.3)}.config-info-dialog::backdrop{background:rgba(0,0,0,.46);backdrop-filter:blur(2px)}.config-info-dialog-content{padding:22px}.config-info-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:14px}.config-info-header h3{margin:2px 0;font-size:20px}.config-info-dialog .explanation-card{margin:0;padding:0;border:0;background:transparent;box-shadow:none}.config-info-links{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px;padding-top:16px;border-top:1px solid var(--steuertage-divider,var(--divider-color))}.config-info-links a{display:inline-flex;align-items:center;padding:9px 12px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:10px;color:var(--primary-color);text-decoration:none;font-weight:600}@media(max-width:600px){.config-info-dialog-content{padding:18px}.config-info-links a{width:100%;justify-content:center}}.config-card{padding:26px;border-radius:18px;background:var(--steuertage-card-background,var(--card-background-color,#fff));box-shadow:var(--ha-card-box-shadow,0 1px 3px rgba(0,0,0,.08))}.config-title{align-items:flex-start}.config-title h3{font-size:18px;font-weight:650}.settings-link{display:inline-flex;align-items:center;gap:6px;border-radius:9px;padding:8px 12px;background:var(--secondary-background-color,var(--primary-background-color));text-decoration:none;font-weight:600}.config-card dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:26px}.config-card dt,.config-card dd,.config-card h3{-webkit-user-select:text;user-select:text}.config-card dl>div{display:flex;flex-direction:column;justify-content:center;gap:11px;min-height:88px;padding:18px 20px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:11px;background:var(--secondary-background-color,var(--steuertage-card-background))}.config-card dt{font-size:12px;line-height:1.4;margin:0;color:var(--steuertage-muted,var(--secondary-text-color))}.config-card dd{font-size:14px;line-height:1.5;font-weight:550;margin:0;overflow-wrap:anywhere}.validation.ok{border-inline-start:3px solid var(--success-color,#43a047)}.validation.warning{border-inline-start:3px solid var(--error-color,#db4437)}.explanation-card{margin-top:20px;padding:20px;border-radius:16px}.export-period{padding:18px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:16px;background:var(--steuertage-card-background,var(--card-background-color,#fff))}.section-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}.section-heading h3{margin:0;font-size:17px}.person-picker{display:flex;align-items:center;gap:10px;padding:8px 12px;border:1px solid var(--primary-color);border-radius:12px;background:var(--secondary-background-color,var(--steuertage-card-background));font-weight:650}.person-picker span{font-size:13px;color:var(--steuertage-muted,var(--secondary-text-color))}.person-picker select{min-width:150px;padding:8px 10px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:8px;background:var(--steuertage-card-background,var(--card-background-color));color:var(--steuertage-text,var(--primary-text-color));font:inherit;font-weight:650}.backup-card{margin-top:18px}.backup-card [data-backup]{font-weight:700}.export-controls{margin:12px 0 0}.preset-row{width:100%;padding:4px 0 6px}.preset-row .export-button{border-radius:999px;background:var(--secondary-background-color,var(--steuertage-card-background));font-weight:600}.export-button{transition:transform .14s ease,box-shadow .14s ease,border-color .14s ease}.export-stats .stat{border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;padding:16px;background:var(--steuertage-card-background,var(--card-background-color,#fff))}.export-stats .stat strong{font-size:24px}.export-check{border-radius:12px}.disclaimer{border-radius:0 10px 10px 0}.app-disclaimer{margin:24px 2px 8px;padding:12px 2px 0;border-top:1px solid var(--steuertage-divider,var(--divider-color));color:var(--steuertage-text,var(--primary-text-color));font-size:11px;line-height:1.55;text-align:center}@media(max-width:700px){.page{padding:14px}.view-header{gap:8px}.view-header h2{font-size:22px}.header-badge{font-size:11px}.config-card dl{grid-template-columns:1fr}.config-title{flex-direction:column}.export-period{padding:14px}ha-card{padding:16px}}ha-card{display:block;background:var(--steuertage-card-background,var(--ha-card-background,var(--card-background-color,#fff)));color:var(--steuertage-text,var(--primary-text-color,#202124));border:1px solid var(--steuertage-divider,var(--divider-color,#dadce0));border-radius:var(--ha-card-border-radius,16px);padding:24px;box-shadow:var(--ha-card-box-shadow,0 2px 8px rgba(0,0,0,.12))}.calendar-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:16px}.calendar-head h2{flex:1;text-align:center;font-size:20px;font-weight:500;margin:0;text-transform:capitalize}.month-nav-group{display:flex;gap:6px;flex:0 0 auto}.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}.weekday{text-align:center;color:var(--secondary-text-color);font-size:13px;padding:8px 0}.legend{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:14px;color:var(--secondary-text-color);font-size:13px}.legend span{display:inline-flex;align-items:center;gap:6px}.legend-dot{width:11px;height:11px;border-radius:50%;display:inline-block}.office-dot{background:var(--info-color,#039be5)}.home-dot{background:var(--success-color,#43a047)}.vacation-dot{background:var(--warning-color,#fbc02d)}.sick-dot{background:var(--error-color,#db4437)}.tracking-dot,.automatic-dot{background:#8b5cf6}.no-work-dot{background:var(--divider-color,#9e9e9e)}.weekday.weekend-label{color:var(--secondary-text-color);font-weight:600}.day{position:relative;min-height:44px;border:1px solid var(--divider-color);border-radius:8px;background:var(--card-background-color);color:var(--primary-text-color);font:inherit;cursor:pointer;-webkit-user-select:none;user-select:none}.day.weekend{background:color-mix(in srgb,var(--card-background-color,Canvas) 95%,var(--primary-text-color,#202124) 5%);border-bottom:2px solid var(--divider-color)}.day.outside{opacity:.45}.day.today{box-shadow:inset 0 0 0 2px var(--secondary-text-color,#6b7280)}.day.mixed .mixed-mark{position:absolute;right:4px;bottom:3px;font-size:8px;line-height:1;font-weight:700;color:var(--secondary-text-color);opacity:.8}.mixed-legend-mark{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:4px;border:1px solid var(--divider-color);font-size:9px;font-style:normal;font-weight:700;color:var(--secondary-text-color)}.mixed-tag{display:inline-block;margin-left:5px;padding:2px 6px;border:1px solid var(--divider-color);border-radius:999px;font-size:10px;font-weight:600;color:var(--secondary-text-color);white-space:nowrap}.day.manual .manual-mark{position:absolute;top:3px;right:4px;font-size:9px;line-height:1;color:var(--secondary-text-color);opacity:.78;pointer-events:none}.manual-legend-mark{display:inline-flex;align-items:center;justify-content:center;font-size:11px;line-height:1;color:var(--secondary-text-color);opacity:.8;font-style:normal}.person-tabs{display:flex;gap:8px;margin:0 0 16px;border-bottom:1px solid var(--divider-color)}.person-tab{font:inherit;color:var(--secondary-text-color);background:transparent;border:0;border-bottom:2px solid transparent;padding:10px 14px;cursor:pointer}.person-tab[aria-pressed='true']{color:var(--primary-color);border-bottom-color:var(--primary-color);font-weight:600}.config-card,.info-card{border:1px solid var(--divider-color);border-radius:10px;padding:16px;margin:14px 0}.config-title{display:flex;justify-content:space-between;align-items:center;gap:12px}.config-title h3,.info-card h3{margin:0 0 8px;font-size:17px;font-weight:500}.config-title a{color:var(--primary-color)}dl{margin:10px 0 0}.config-card dl>div{display:grid;grid-template-columns:minmax(130px,1fr) 2fr;gap:10px;padding:7px 0;border-top:1px solid var(--divider-color)}dt{color:var(--secondary-text-color)}dd{margin:0;overflow-wrap:anywhere}.info-card li{margin:8px 0}.export-controls{display:flex;align-items:end;flex-wrap:wrap;gap:10px;margin:16px 0}.export-controls label{display:grid;gap:5px;color:var(--secondary-text-color)}.export-controls input,.export-controls select,.export-button{font:inherit;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:7px;padding:9px 12px}.export-button{cursor:pointer}.export-button:disabled{opacity:.5;cursor:wait}.export-stats{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:16px}.muted{color:var(--secondary-text-color);font-size:13px}.disclaimer{margin-top:16px;padding:12px 14px;border-inline-start:3px solid var(--warning-color,var(--primary-color));background:var(--secondary-background-color,var(--card-background-color,Canvas));color:var(--secondary-text-color);font-size:13px;line-height:1.5}.date-range{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0}.date-range label{display:grid;gap:5px;color:var(--secondary-text-color)}.date-range input{font:inherit;color:var(--primary-text-color);background:var(--ha-card-background,var(--card-background-color,Canvas));border:1px solid var(--divider-color);border-radius:7px;padding:8px 10px}.calendar-help{margin:8px 0 16px;text-align:center;font-size:12px}.selection-instructions{margin:8px 0 12px}.validation{padding:10px 12px;border-radius:8px;margin-top:12px}.validation.ok{color:var(--success-color,var(--primary-text-color));background:var(--secondary-background-color,var(--card-background-color,Canvas))}.validation.warning{color:var(--error-color,var(--primary-text-color));background:var(--secondary-background-color,var(--card-background-color,Canvas))}.validation ul{margin-bottom:0}.checklist{padding-left:20px}.checklist li{margin:6px 0}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;padding:10px;border-bottom:1px solid var(--divider-color)}th{color:var(--secondary-text-color);font-weight:500}.needs-review{background:var(--secondary-background-color)}.tracking-row{background:var(--secondary-background-color)}.manual-tag{display:inline-block;border-radius:10px;background:var(--secondary-background-color);padding:2px 7px;font-size:12px;color:var(--secondary-text-color)}.text-button{border:0;background:transparent;color:var(--primary-color);font:inherit;cursor:pointer;padding:0}.change-history{margin-top:12px;color:var(--secondary-text-color)}.change-history ul{padding-left:20px}.change-history time{font-variant-numeric:tabular-nums}.day.type-office,.day.type-office_and_home_office{background:var(--info-color,#039be5);color:var(--text-primary-color,#fff)}.day.type-home_office{background:var(--success-color,#43a047);color:var(--text-primary-color,#fff)}.day.type-business_trip{background:#943875;color:#fff}.business-trip-dot{background:#943875}.day.type-vacation{background:var(--warning-color,#fbc02d);color:var(--primary-text-color)}.day.type-sick_leave,.day.type-needs_review{background:var(--error-color,#db4437);color:var(--text-primary-color,#fff)}.stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:0 0 16px}.stat{display:flex;flex-direction:column;gap:4px;background:var(--secondary-background-color,var(--card-background-color));border-radius:8px;padding:10px 12px}.stat span{color:var(--secondary-text-color);font-size:12px}.stat strong{font-size:20px;font-weight:500}.selection{border-top:1px solid var(--divider-color);margin-top:20px;padding-top:12px}.selection h3{font-size:17px;margin:0 0 6px}.selection p{color:var(--secondary-text-color)}.actions{display:flex;flex-wrap:wrap;gap:8px}.actions button{padding:8px 10px}.message:empty{display:none}.message{min-height:1em}ha-card>h2{font-weight:500}.page li{margin:8px 0}@media(max-width:600px){.calendar-head{gap:8px}.calendar-head h2{flex-basis:100%;order:-1}.selection-mode-controls{width:100%}.selection-mode-controls .multi-select-toggle{flex:1}.today-nav{flex:0 0 auto}.page{padding:12px}.day{min-height:38px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.export-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.config-title{align-items:flex-start;flex-direction:column}.grid{gap:3px}.tabs{overflow-x:auto}.tabs button{white-space:nowrap;padding:8px 10px}}.day.type-tracking{background:#8b5cf6;color:#fff}@keyframes steuertage-tracking-pulse{0%{box-shadow:0 0 0 0 rgba(139,92,246,.55)}70%{box-shadow:0 0 0 7px rgba(139,92,246,0)}100%{box-shadow:0 0 0 0 rgba(139,92,246,0)}}@media(max-width:650px){.page{padding:14px}.top{min-width:0}.brand{min-width:0}.brand-meta{flex-wrap:wrap}.config-card{padding:18px}.config-card dl{grid-template-columns:1fr;gap:10px}.config-card dl>div{min-height:0;padding:14px 16px}.legend-shortcuts small{width:100%;margin-left:0}}.calendar-legend{display:grid;gap:14px;margin:18px 8px 20px;padding:16px 18px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background))}.legend-status{display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px}.legend-status>span{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--steuertage-muted,var(--secondary-text-color))}.legend-status>strong{font-size:12px;color:var(--steuertage-text,var(--primary-text-color))}.legend-status small{margin-left:auto;color:var(--steuertage-muted,var(--secondary-text-color));font-size:11px}.legend-status kbd{min-width:19px;padding:2px 6px;text-align:center;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:5px;background:var(--steuertage-card-background,var(--card-background-color));font:inherit;font-size:11px;font-weight:600}.legend-pulse{font-weight:600}.legend-pulse .tracking-dot{animation:steuertage-tracking-pulse 1.8s ease-out infinite}.legend-status>.legend-divider{display:block;flex:0 0 1px;width:1px;height:16px;background:var(--steuertage-divider,var(--divider-color));opacity:.8}/* Compact, consistent configuration rows */.config-card dl{align-items:start;grid-auto-rows:minmax(0,auto);gap:12px;margin-top:20px}.config-card dl>div{display:grid;grid-template-columns:minmax(125px,.9fr) minmax(0,1.5fr);align-items:start;justify-content:initial;gap:8px 14px;min-height:0;padding:14px 16px}.config-card dt{line-height:1.35}.config-card dd{line-height:1.4}@media(max-width:700px){.config-card dl{grid-template-columns:1fr;gap:9px}.config-card dl>div{grid-template-columns:minmax(115px,.8fr) minmax(0,1.2fr);padding:12px 14px}}@media(prefers-reduced-motion:reduce){.legend-pulse .tracking-dot{animation:none}}@media(max-width:650px){.export-period .section-heading{flex-direction:column;align-items:stretch}.person-picker{width:100%;max-width:100%;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr);gap:6px}.person-picker select{width:100%;min-width:0;max-width:100%;box-sizing:border-box}}.backup-feedback{display:flex;align-items:flex-start;gap:12px;margin-top:16px;padding:16px;border:1px solid var(--divider-color);border-radius:14px;background:var(--secondary-background-color,var(--card-background-color))}.backup-feedback-icon{display:grid;place-items:center;width:28px;height:28px;flex:0 0 28px;border-radius:50%;font-weight:700;background:var(--info-color,#1976d2);color:var(--text-primary-color,#fff)}.backup-feedback.success{border-color:var(--success-color,#2e7d32)}.backup-feedback.success .backup-feedback-icon{background:var(--success-color,#2e7d32)}.backup-feedback.error{border-color:var(--error-color,#c62828)}.backup-feedback.error .backup-feedback-icon{background:var(--error-color,#c62828)}.backup-feedback strong{display:block;margin:2px 0 4px}.backup-feedback p{margin:0 0 10px;color:var(--secondary-text-color);line-height:1.5}.backup-actions{display:flex;flex-wrap:wrap;gap:10px}.restore-dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}.export-button.primary{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color);font-weight:600}.dialog-backdrop{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:20px;background:rgba(0,0,0,.48)}.restore-dialog{width:min(560px,100%);max-height:min(90vh,760px);overflow:auto;padding:24px;border:1px solid var(--divider-color);border-radius:18px;background:var(--card-background-color,var(--primary-background-color,Canvas));color:var(--primary-text-color);box-shadow:0 18px 60px rgba(0,0,0,.28)}.restore-dialog h3{font-size:22px;margin:4px 0 12px}.restore-summary{padding:12px 14px;border-radius:12px;background:var(--secondary-background-color,var(--primary-background-color));line-height:1.55}.restore-options{display:grid;gap:10px;margin:18px 0 0;padding:14px;border:1px solid var(--divider-color);border-radius:14px}.restore-options legend{padding:0 6px;font-weight:600}.restore-option{display:flex;align-items:flex-start;gap:12px;padding:12px;border:1px solid var(--divider-color);border-radius:12px;cursor:pointer}.restore-option:has(input:checked){border-color:var(--primary-color);box-shadow:0 0 0 1px var(--primary-color)}.restore-option input{margin:3px 0 0;accent-color:var(--primary-color)}.restore-option span{display:grid;gap:4px}.restore-option small{color:var(--secondary-text-color);line-height:1.45}.restore-progress{color:var(--primary-color);font-weight:600}.open-review-card{display:grid;gap:10px;margin:16px 0;padding:14px 16px;border:1px solid var(--divider-color);border-radius:14px;background:var(--secondary-background-color,var(--card-background-color))}.open-review-heading{display:flex;align-items:center;justify-content:space-between}.open-review-heading>div{display:grid;gap:3px}.open-review-heading strong{font-size:15px}.open-review-count{display:grid;place-items:center;min-width:30px;height:30px;padding:0 8px;border-radius:16px;background:var(--warning-color,#ed9b00);color:var(--text-primary-color,#fff);font-weight:700}.open-review-days{display:flex;flex-wrap:wrap;gap:8px}.review-day-chip{display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--divider-color);border-radius:10px;color:var(--primary-text-color);background:var(--card-background-color);font:inherit;text-align:left;cursor:pointer}.review-day-chip small{color:var(--secondary-text-color)}.review-day-chip.needs-review{border-color:var(--error-color,#c62828)}.review-day-chip.tracking{border-color:var(--primary-color)}.review-more{align-self:center;color:var(--secondary-text-color);font-size:13px}.open-review-card.all-clear{display:flex;align-items:center;gap:10px;color:var(--success-color,#2e7d32)}.open-review-card.all-clear strong,.open-review-card.all-clear small{display:block}.open-review-card.all-clear small{margin-top:3px;color:var(--secondary-text-color)}.open-review-check{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--success-color,#2e7d32);color:var(--text-primary-color,#fff);font-weight:700}@media(max-width:600px){.restore-dialog{padding:18px}.restore-dialog-actions{flex-direction:column-reverse}.restore-dialog-actions button{width:100%}}.app-disclaimer{display:grid;justify-items:center;gap:5px;max-width:820px;margin:30px auto 12px;padding:16px 14px 4px;border-top:1px solid var(--steuertage-divider,var(--divider-color));color:var(--steuertage-text,var(--primary-text-color));font-size:11px;line-height:1.55;text-align:center}.app-disclaimer p{margin:0}.disclaimer-label{color:var(--steuertage-text,var(--primary-text-color));font-size:11px;font-weight:700;letter-spacing:.1em}.disclaimer-caveat{font-weight:600}.calendar-head{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;justify-content:initial;flex-wrap:initial}.selection-mode-controls{grid-column:1;justify-self:start;min-width:0}.calendar-head h2{grid-column:2;min-width:max-content;flex:none}.calendar-navigation{grid-column:3;justify-self:end;display:flex;align-items:center;gap:6px}.data-disclosure{margin:12px 0;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background,var(--card-background-color)))}.data-disclosure>summary{display:grid;grid-template-columns:minmax(0,1fr) clamp(100px,30vw,140px) 16px;align-items:center;gap:12px;padding:15px 18px;cursor:pointer;font-weight:600;list-style:none}.data-disclosure>summary::-webkit-details-marker{display:none}.data-disclosure>summary:after{content:'⌄';justify-self:end;color:var(--secondary-text-color);font-size:18px;transition:transform .16s ease}.data-disclosure[open]>summary:after{transform:rotate(180deg)}.data-disclosure>summary small{margin:0;color:var(--secondary-text-color);font-size:12px;font-weight:500;text-align:center}.data-disclosure[open]>summary{border-bottom:1px solid var(--steuertage-divider,var(--divider-color))}.disclosure-content{padding:4px 16px 16px}.disclosure-content>p:first-child{margin-top:12px}.change-log-list{display:grid;gap:8px;margin:12px 0 0;padding:0;list-style:none}.change-log-list li{display:flex;align-items:center;padding:11px 12px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:10px}.change-log-list li span{display:grid;gap:4px}.change-log-list small{color:var(--secondary-text-color)}@media(max-width:600px){.calendar-head{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:6px}.selection-mode-controls{width:auto}.calendar-head h2{grid-column:2;flex-basis:auto;font-size:16px}.calendar-navigation{gap:4px}.app-disclaimer{margin-top:24px;padding-inline:6px}.data-disclosure>summary{padding:13px 14px;grid-template-columns:minmax(0,1fr) clamp(94px,30vw,120px) 16px}.disclosure-content{padding:4px 10px 12px}}.range-filter{display:grid;gap:10px;margin:14px 0;padding:14px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background,var(--card-background-color)))}.range-filter-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.range-filter-heading>div:first-child{display:grid;gap:3px}.range-filter-heading small,.range-filter>small{color:var(--secondary-text-color);font-size:12px}.range-filter-presets{display:flex;flex-wrap:wrap;gap:6px}.range-filter button{font:inherit;color:var(--primary-text-color);border:1px solid var(--divider-color);border-radius:999px;background:var(--card-background-color);padding:6px 10px;cursor:pointer}@media(max-width:600px){.range-filter-heading{align-items:flex-start;flex-direction:column}.range-filter-presets{width:100%}.range-filter-presets button{flex:1}}.top .data-management-button{margin-left:auto;flex:0 0 36px}.top .top-info-button{margin-left:0;flex:0 0 36px}.data-management-dialog{width:min(680px,calc(100vw - 32px));max-width:none;max-height:min(90dvh,900px);margin:auto;padding:0;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:20px;background:var(--steuertage-card-background,var(--card-background-color));color:var(--steuertage-text,var(--primary-text-color));box-shadow:var(--ha-card-box-shadow,0 16px 48px rgba(0,0,0,.28));overflow:auto}.data-management-dialog::backdrop{background:rgba(0,0,0,.48);backdrop-filter:blur(2px)}.data-management-content{padding:24px}.data-management-header{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin-bottom:18px}.data-management-header h2{margin:4px 0;font-size:22px}.data-management-header p{margin:4px 0;color:var(--secondary-text-color);line-height:1.45}.data-management-header .dialog-close-button{flex:0 0 auto}.data-management-dialog .backup-card,.restore-review-card{display:grid;gap:12px;padding:18px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--card-background-color))}.data-management-dialog .backup-card p,.restore-review-card p{margin:0;line-height:1.55}.data-management-dialog .backup-actions{margin-top:4px}.backup-launch{display:flex;justify-content:flex-end;margin:20px 0}.data-management-dialog .restore-options{margin:8px 0}.data-management-dialog .restore-dialog-actions{margin-top:16px}@media(max-width:600px){.data-management-content{padding:18px}.data-management-header h2{font-size:19px}.data-management-dialog .backup-actions{display:grid}.data-management-dialog .backup-actions button{width:100%}.data-management-dialog .restore-dialog-actions{flex-direction:column-reverse}.data-management-dialog .restore-dialog-actions button{width:100%}}.type-symbol svg{display:block;width:17px;height:17px;fill:currentColor}@media(max-width:650px){.top{display:grid;grid-template-columns:36px 40px minmax(0,1fr);grid-template-rows:auto auto;align-items:center;gap:8px 10px;padding:12px}.top ha-menu-button{grid-column:1;grid-row:1}.top .app-mark{grid-column:2;grid-row:1;width:40px;height:40px;flex:0 0 40px}.top .brand{grid-column:3;grid-row:1;min-width:0;gap:3px}.top .brand h1{font-size:20px;line-height:1.15}.top .brand p{font-size:12px;line-height:1.35}.top .brand-meta{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:10px}.top .data-management-button{grid-column:2;grid-row:2;justify-self:end;margin:0;flex:0 0 36px}.top .top-info-button{grid-column:3;grid-row:2;justify-self:end;margin:0;flex:0 0 36px}}.config-card{box-shadow:none;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background,var(--card-background-color)))}.config-card dl>div{box-shadow:none}.top-actions{display:flex;align-items:center;gap:8px;margin-left:auto;flex:0 0 auto}.top .data-management-button,.top .top-info-button{margin:0;flex:0 0 36px}.config-info-dialog .dialog-close-button{box-sizing:border-box;flex:0 0 36px;min-width:36px;min-height:36px;aspect-ratio:1;border-radius:50%}@media(max-width:650px){.top .top-actions{grid-column:3;grid-row:2;justify-self:end;margin:0}.top .data-management-button,.top .top-info-button{margin:0;flex:0 0 36px}}@media(max-width:650px){:host{height:auto;min-height:100dvh;overflow-y:visible;overscroll-behavior:auto}.page{box-sizing:border-box;min-height:100dvh;padding-bottom:max(10px,env(safe-area-inset-bottom,0px))}.range-filter{display:none}.app-disclaimer{margin-bottom:0}}@media(max-width:650px){.top{grid-template-columns:36px minmax(0,1fr);grid-template-rows:auto auto auto auto;align-items:start}.top ha-menu-button{grid-column:1;grid-row:1;align-self:start}.top .app-mark{grid-column:1/-1;grid-row:2;justify-self:center;width:40px;height:40px;flex:0 0 40px;margin-top:4px}.top .brand{grid-column:1/-1;grid-row:3;min-width:0;gap:3px;text-align:center;justify-items:center}.top .brand h1{font-size:20px;line-height:1.15}.top .brand p{font-size:12px;line-height:1.35}.top .brand-meta{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 10px;font-size:10px}.top .top-actions{grid-column:1/-1;grid-row:4;justify-self:end;margin:10px 0 0}}.app-version-meta{display:none}@media(max-width:650px){.top{grid-template-columns:36px 34px minmax(0,1fr) 72px;grid-template-rows:32px auto;align-items:center;gap:6px;padding:8px 10px;margin-bottom:12px}.top ha-menu-button{grid-column:1;grid-row:1;align-self:center;justify-self:center;width:32px;height:32px;--mdc-icon-size:20px}.top .top-actions{grid-column:3/-1;grid-row:1;justify-self:end;margin:0;gap:4px}.top .app-mark{grid-column:1;grid-row:2;justify-self:start;width:34px;height:34px;flex:0 0 34px;margin:0}.top .brand{grid-column:2/-1;grid-row:2;align-self:center;min-width:0;gap:2px;text-align:left;justify-items:start}.top .brand h1{font-size:17px;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.top .brand p{display:-webkit-box;min-width:0;max-width:100%;overflow:hidden;font-size:11px;line-height:1.2;-webkit-line-clamp:2;-webkit-box-orient:vertical}.top .brand-meta{display:none}.top .info-icon-button{width:32px;height:32px;min-width:32px;min-height:32px;flex:0 0 32px;font-size:17px}.app-version-meta{display:grid;gap:2px;margin:8px 0 0;text-align:center;font-size:10px;line-height:1.4}.range-filter-count{display:none}}@media(max-width:650px){.top{display:grid;box-sizing:border-box;grid-template-columns:38px minmax(0,1fr);grid-template-rows:38px auto;align-items:center;column-gap:12px;row-gap:10px;padding:12px 14px;margin:0 0 14px;min-width:0}.top ha-menu-button{grid-column:1;grid-row:1;justify-self:start;align-self:center;width:36px;height:36px;--mdc-icon-size:22px}.top .top-actions{grid-column:2;grid-row:1;justify-self:end;align-self:center;display:flex;gap:8px;margin:0;min-width:0}.top .data-management-button,.top .top-info-button,.top .info-icon-button{box-sizing:border-box;width:36px;height:36px;min-width:36px;min-height:36px;flex:0 0 36px;margin:0}.top .app-mark{grid-column:1;grid-row:2;justify-self:start;align-self:center;width:38px;height:38px;flex:0 0 38px;margin:0}.top .brand{grid-column:2;grid-row:2;align-self:center;justify-self:stretch;display:grid;min-width:0;max-width:100%;gap:4px;text-align:left;justify-items:start}.top .brand h1{margin:0;font-size:18px;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.top .brand p{display:-webkit-box;min-width:0;max-width:100%;margin:0;overflow:hidden;font-size:11px;line-height:1.3;-webkit-line-clamp:2;-webkit-box-orient:vertical}.top .brand-meta{display:none}.range-filter{display:grid;gap:0;margin:10px 0;padding:0;border:0;background:transparent}.range-filter-count{display:block;padding:8px 12px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:10px;background:var(--secondary-background-color,var(--steuertage-card-background,var(--card-background-color)));color:var(--primary-text-color);font-size:13px;font-weight:600;text-align:center}.range-filter-heading,.range-filter>small{display:none}.app-version-meta{margin:8px 0 0}}" + headerStyles + calendarStyles + buttonHoverStyles;
+      this._styles.textContent = ":host{display:block;height:100vh;height:100dvh;overflow-y:auto;overscroll-behavior:contain;overflow-anchor:none;color:var(--steuertage-text,var(--primary-text-color,#202124));background:var(--steuertage-page-background,var(--lovelace-background,var(--primary-background-color,#f5f6f8)));background-attachment:fixed;min-height:100vh;font-family:var(--paper-font-body1_-_font-family,Roboto,Noto,sans-serif)}.page{max-width:1050px;margin:auto;padding:24px}.top{display:flex;align-items:center;gap:14px;margin-bottom:18px;padding:12px 16px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:16px;background:var(--steuertage-card-background,var(--card-background-color));box-shadow:var(--ha-card-box-shadow,0 1px 3px rgba(0,0,0,.06))}.top .top-info-button{margin-left:auto;flex:0 0 36px}.app-mark{width:46px;height:46px;flex:0 0 46px;overflow:hidden;border-radius:12px}.app-mark img{width:100%;height:100%;object-fit:contain}.developer-credit a{color:inherit;text-decoration:none}.developer-credit a:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}.brand-meta{display:flex;gap:6px;margin-top:5px;color:var(--steuertage-muted,var(--secondary-text-color));font-size:11px}.brand{display:grid;gap:2px}.top h1{font-size:24px;font-weight:500;margin:0}.brand p{margin:0;color:var(--secondary-text-color);font-size:14px}.tabs{display:flex;gap:8px;flex-wrap:wrap;padding:5px;margin:0 0 20px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background));box-shadow:var(--ha-card-box-shadow,0 1px 2px rgba(0,0,0,.05))}.tabs button,.actions button,.month-nav,.today-nav,.multi-select-toggle,.clear-selection{font:inherit;color:var(--primary-text-color);background:var(--ha-card-background,var(--card-background-color,Canvas));border:1px solid var(--divider-color);border-radius:8px;padding:9px 14px;cursor:pointer}.tabs button{border:0;background:transparent}.tabs button.active{color:var(--primary-color);border-color:var(--primary-color);background:var(--steuertage-card-background,var(--card-background-color));box-shadow:0 1px 4px rgba(0,0,0,.12);font-weight:650}.multi-select-toggle[aria-pressed='true']{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color);font-weight:600}.selection-mode-controls{display:flex;align-items:center;gap:8px;flex:none}.clear-selection{color:var(--secondary-text-color);background:transparent}.clear-selection[hidden]{display:none}.actions button.selected-type{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color);font-weight:600;box-shadow:0 0 0 2px var(--primary-color)}.export-check{padding:8px 12px;margin:0 0 14px}.export-check h3{font-size:15px;margin:0 0 4px}.export-check .validation.ok{color:var(--success-color,#2e7d32);font-size:13px;margin:0}.export-check.has-issues{border:1px solid var(--error-color);background:var(--ha-card-background,var(--card-background-color))}.export-check.has-issues h3{color:var(--error-color)}.preset-row{display:flex;flex-wrap:wrap;gap:8px;grid-column:1/-1}.actions button.selected-type{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color);font-weight:600;box-shadow:0 0 0 2px var(--primary-color)}.export-check{padding:8px 12px;margin:0 0 14px}.export-check h3{font-size:15px;margin:0 0 4px}.export-check .validation.ok{color:var(--success-color,#2e7d32);font-size:13px;margin:0}.preset-row{display:flex;flex-wrap:wrap;gap:8px;grid-column:1/-1}.view-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin:0 0 20px}.view-header h2{font-size:26px;line-height:1.2;font-weight:650;margin:2px 0 7px;letter-spacing:-.02em}.view-header p{margin:0;color:var(--steuertage-muted,var(--secondary-text-color));font-size:14px;line-height:1.5}.eyebrow{display:block;color:var(--primary-color);font-size:11px;font-weight:700;letter-spacing:.09em;margin-bottom:4px}.header-badge{border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:999px;padding:7px 11px;color:var(--steuertage-muted,var(--secondary-text-color));font-size:12px;white-space:nowrap}.header-actions{display:flex;align-items:center;gap:8px}.info-icon-button,.dialog-close-button{display:grid;place-items:center;width:36px;height:36px;padding:0;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:50%;background:var(--steuertage-card-background,var(--card-background-color));color:var(--steuertage-text,var(--primary-text-color));font:inherit;font-size:20px;line-height:1;cursor:pointer}.info-icon-button:focus-visible,.dialog-close-button:focus-visible{border-color:var(--primary-color);outline:2px solid var(--primary-color);outline-offset:2px}.config-info-dialog{width:min(620px,calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:86vh;margin:auto;padding:0;overflow:auto;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:18px;background:var(--steuertage-card-background,var(--card-background-color,#fff));color:var(--steuertage-text,var(--primary-text-color));box-shadow:0 18px 60px rgba(0,0,0,.3)}.config-info-dialog::backdrop{background:rgba(0,0,0,.46);backdrop-filter:blur(2px)}.config-info-dialog-content{padding:22px}.config-info-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:14px}.config-info-header h3{margin:2px 0;font-size:20px}.config-info-dialog .explanation-card{margin:0;padding:0;border:0;background:transparent;box-shadow:none}.config-info-links{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px;padding-top:16px;border-top:1px solid var(--steuertage-divider,var(--divider-color))}.config-info-links a{display:inline-flex;align-items:center;padding:9px 12px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:10px;color:var(--primary-color);text-decoration:none;font-weight:600}@media(max-width:600px){.config-info-dialog-content{padding:18px}.config-info-links a{width:100%;justify-content:center}}.config-card{padding:26px;border-radius:18px;background:var(--steuertage-card-background,var(--card-background-color,#fff));box-shadow:var(--ha-card-box-shadow,0 1px 3px rgba(0,0,0,.08))}.config-title{align-items:flex-start}.config-title h3{font-size:18px;font-weight:650}.settings-link{display:inline-flex;align-items:center;gap:6px;border-radius:9px;padding:8px 12px;background:var(--secondary-background-color,var(--primary-background-color));text-decoration:none;font-weight:600}.config-card dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:26px}.config-card dt,.config-card dd,.config-card h3{-webkit-user-select:text;user-select:text}.config-card dl>div{display:flex;flex-direction:column;justify-content:center;gap:11px;min-height:88px;padding:18px 20px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:11px;background:var(--secondary-background-color,var(--steuertage-card-background))}.config-card dt{font-size:12px;line-height:1.4;margin:0;color:var(--steuertage-muted,var(--secondary-text-color))}.config-card dd{font-size:14px;line-height:1.5;font-weight:550;margin:0;overflow-wrap:anywhere}.validation.ok{border-inline-start:3px solid var(--success-color,#43a047)}.validation.warning{border-inline-start:3px solid var(--error-color,#db4437)}.explanation-card{margin-top:20px;padding:20px;border-radius:16px}.export-period{padding:18px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:16px;background:var(--steuertage-card-background,var(--card-background-color,#fff))}.section-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}.section-heading h3{margin:0;font-size:17px}.person-picker{display:flex;align-items:center;gap:10px;padding:8px 12px;border:1px solid var(--primary-color);border-radius:12px;background:var(--secondary-background-color,var(--steuertage-card-background));font-weight:650}.person-picker span{font-size:13px;color:var(--steuertage-muted,var(--secondary-text-color))}.person-picker select{min-width:150px;padding:8px 10px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:8px;background:var(--steuertage-card-background,var(--card-background-color));color:var(--steuertage-text,var(--primary-text-color));font:inherit;font-weight:650}.backup-card{margin-top:18px}.backup-card [data-backup]{font-weight:700}.export-controls{margin:12px 0 0}.preset-row{width:100%;padding:4px 0 6px}.preset-row .export-button{border-radius:999px;background:var(--secondary-background-color,var(--steuertage-card-background));font-weight:600}.export-button{transition:transform .14s ease,box-shadow .14s ease,border-color .14s ease}.export-stats .stat{border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;padding:16px;background:var(--steuertage-card-background,var(--card-background-color,#fff))}.export-stats .stat strong{font-size:24px}.export-check{border-radius:12px}.disclaimer{border-radius:0 10px 10px 0}.app-disclaimer{margin:24px 2px 8px;padding:12px 2px 0;border-top:1px solid var(--steuertage-divider,var(--divider-color));color:var(--steuertage-text,var(--primary-text-color));font-size:11px;line-height:1.55;text-align:center}@media(max-width:700px){.page{padding:14px}.view-header{gap:8px}.view-header h2{font-size:22px}.header-badge{font-size:11px}.config-card dl{grid-template-columns:1fr}.config-title{flex-direction:column}.export-period{padding:14px}ha-card{padding:16px}}ha-card{display:block;background:var(--steuertage-card-background,var(--ha-card-background,var(--card-background-color,#fff)));color:var(--steuertage-text,var(--primary-text-color,#202124));border:1px solid var(--steuertage-divider,var(--divider-color,#dadce0));border-radius:var(--ha-card-border-radius,16px);padding:24px;box-shadow:var(--ha-card-box-shadow,0 2px 8px rgba(0,0,0,.12))}.calendar-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:16px}.calendar-head h2{flex:1;text-align:center;font-size:20px;font-weight:500;margin:0;text-transform:capitalize}.month-nav-group{display:flex;gap:6px;flex:0 0 auto}.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}.weekday{text-align:center;color:var(--secondary-text-color);font-size:13px;padding:8px 0}.legend{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:14px;color:var(--secondary-text-color);font-size:13px}.legend span{display:inline-flex;align-items:center;gap:6px}.legend-dot{width:11px;height:11px;border-radius:50%;display:inline-block}.office-dot{background:var(--info-color,#039be5)}.home-dot{background:var(--success-color,#43a047)}.vacation-dot{background:var(--warning-color,#fbc02d)}.sick-dot{background:var(--error-color,#db4437)}.tracking-dot,.automatic-dot{background:#8b5cf6}.no-work-dot{background:var(--divider-color,#9e9e9e)}.weekday.weekend-label{color:var(--secondary-text-color);font-weight:600}.day{--steuertage-muted-day-opacity:.45;position:relative;min-height:44px;border:1px solid var(--divider-color);border-radius:8px;background:var(--card-background-color);color:var(--primary-text-color);font:inherit;cursor:pointer;-webkit-user-select:none;user-select:none}.day.weekend{background:color-mix(in srgb,var(--card-background-color,Canvas) 95%,var(--primary-text-color,#202124) 5%);border-bottom:2px solid var(--divider-color)}.day.outside{opacity:var(--steuertage-muted-day-opacity)}.day.today{box-shadow:inset 0 0 0 2px var(--secondary-text-color,#6b7280)}.day.mixed .mixed-mark{position:absolute;right:4px;bottom:3px;font-size:8px;line-height:1;font-weight:700;color:var(--secondary-text-color);opacity:.8}.mixed-legend-mark{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:4px;border:1px solid var(--divider-color);font-size:9px;font-style:normal;font-weight:700;color:var(--secondary-text-color)}.mixed-tag{display:inline-block;margin-left:5px;padding:2px 6px;border:1px solid var(--divider-color);border-radius:999px;font-size:10px;font-weight:600;color:var(--secondary-text-color);white-space:nowrap}.day.manual .manual-mark{position:absolute;top:3px;right:4px;font-size:9px;line-height:1;color:var(--secondary-text-color);opacity:.78;pointer-events:none}.manual-legend-mark{display:inline-flex;align-items:center;justify-content:center;font-size:11px;line-height:1;color:var(--secondary-text-color);opacity:.8;font-style:normal}.person-tabs{display:flex;gap:8px;margin:0 0 16px;border-bottom:1px solid var(--divider-color)}.person-tab{font:inherit;color:var(--secondary-text-color);background:transparent;border:0;border-bottom:2px solid transparent;padding:10px 14px;cursor:pointer}.person-tab[aria-pressed='true']{color:var(--primary-color);border-bottom-color:var(--primary-color);font-weight:600}.config-card,.info-card{border:1px solid var(--divider-color);border-radius:10px;padding:16px;margin:14px 0}.config-title{display:flex;justify-content:space-between;align-items:center;gap:12px}.config-title h3,.info-card h3{margin:0 0 8px;font-size:17px;font-weight:500}.config-title a{color:var(--primary-color)}dl{margin:10px 0 0}.config-card dl>div{display:grid;grid-template-columns:minmax(130px,1fr) 2fr;gap:10px;padding:7px 0;border-top:1px solid var(--divider-color)}dt{color:var(--secondary-text-color)}dd{margin:0;overflow-wrap:anywhere}.info-card li{margin:8px 0}.export-controls{display:flex;align-items:end;flex-wrap:wrap;gap:10px;margin:16px 0}.export-controls label{display:grid;gap:5px;color:var(--secondary-text-color)}.export-controls input,.export-controls select,.export-button{font:inherit;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:7px;padding:9px 12px}.export-button{cursor:pointer}.export-button:disabled{opacity:.5;cursor:wait}.export-stats{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:16px}.muted{color:var(--secondary-text-color);font-size:13px}.disclaimer{margin-top:16px;padding:12px 14px;border-inline-start:3px solid var(--warning-color,var(--primary-color));background:var(--secondary-background-color,var(--card-background-color,Canvas));color:var(--secondary-text-color);font-size:13px;line-height:1.5}.date-range{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0}.date-range label{display:grid;gap:5px;color:var(--secondary-text-color)}.date-range input{font:inherit;color:var(--primary-text-color);background:var(--ha-card-background,var(--card-background-color,Canvas));border:1px solid var(--divider-color);border-radius:7px;padding:8px 10px}.calendar-help{margin:8px 0 16px;text-align:center;font-size:12px}.selection-instructions{margin:8px 0 12px}.validation{padding:10px 12px;border-radius:8px;margin-top:12px}.validation.ok{color:var(--success-color,var(--primary-text-color));background:var(--secondary-background-color,var(--card-background-color,Canvas))}.validation.warning{color:var(--error-color,var(--primary-text-color));background:var(--secondary-background-color,var(--card-background-color,Canvas))}.validation ul{margin-bottom:0}.checklist{padding-left:20px}.checklist li{margin:6px 0}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;padding:10px;border-bottom:1px solid var(--divider-color)}th{color:var(--secondary-text-color);font-weight:500}.needs-review{background:var(--secondary-background-color)}.tracking-row{background:var(--secondary-background-color)}.manual-tag{display:inline-block;border-radius:10px;background:var(--secondary-background-color);padding:2px 7px;font-size:12px;color:var(--secondary-text-color)}.text-button{border:0;background:transparent;color:var(--primary-color);font:inherit;cursor:pointer;padding:0}.change-history{margin-top:12px;color:var(--secondary-text-color)}.change-history ul{padding-left:20px}.change-history time{font-variant-numeric:tabular-nums}.day.type-office,.day.type-office_and_home_office{background:var(--info-color,#039be5);color:var(--text-primary-color,#fff)}.day.type-home_office{background:var(--success-color,#43a047);color:var(--text-primary-color,#fff)}.day.type-business_trip{background:#943875;color:#fff}.business-trip-dot{background:var(--steuertage-business-trip-color)}.day.type-vacation{background:var(--warning-color,#fbc02d);color:var(--primary-text-color)}.day.type-sick_leave,.day.type-needs_review{background:var(--error-color,#db4437);color:var(--text-primary-color,#fff)}.stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:0 0 16px}.stat{display:flex;flex-direction:column;gap:4px;background:var(--secondary-background-color,var(--card-background-color));border-radius:8px;padding:10px 12px}.stat span{color:var(--secondary-text-color);font-size:12px}.stat strong{font-size:20px;font-weight:500}.selection{border-top:1px solid var(--divider-color);margin-top:20px;padding-top:12px}.selection h3{font-size:17px;margin:0 0 6px}.selection p{color:var(--secondary-text-color)}.actions{display:flex;flex-wrap:wrap;gap:8px}.actions button{padding:8px 10px}.message:empty{display:none}.message{min-height:1em}ha-card>h2{font-weight:500}.page li{margin:8px 0}@media(max-width:600px){.calendar-head{gap:8px}.calendar-head h2{flex-basis:100%;order:-1}.selection-mode-controls{width:100%}.selection-mode-controls .multi-select-toggle{flex:1}.today-nav{flex:0 0 auto}.page{padding:12px}.day{min-height:38px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.export-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.config-title{align-items:flex-start;flex-direction:column}.grid{gap:3px}.tabs{overflow-x:auto}.tabs button{white-space:nowrap;padding:8px 10px}}.day.type-tracking{background:#8b5cf6;color:#fff}@keyframes steuertage-tracking-pulse{0%{box-shadow:0 0 0 0 rgba(139,92,246,.55)}70%{box-shadow:0 0 0 7px rgba(139,92,246,0)}100%{box-shadow:0 0 0 0 rgba(139,92,246,0)}}@media(max-width:650px){.page{padding:14px}.top{min-width:0}.brand{min-width:0}.brand-meta{flex-wrap:wrap}.config-card{padding:18px}.config-card dl{grid-template-columns:1fr;gap:10px}.config-card dl>div{min-height:0;padding:14px 16px}.legend-shortcuts small{width:100%;margin-left:0}}.calendar-legend{display:grid;gap:14px;margin:18px 8px 20px;padding:16px 18px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background))}.legend-status{display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px}.legend-status>span{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--steuertage-muted,var(--secondary-text-color))}.legend-status>strong{font-size:12px;color:var(--steuertage-text,var(--primary-text-color))}.legend-status small{margin-left:auto;color:var(--steuertage-muted,var(--secondary-text-color));font-size:11px}.legend-status kbd{min-width:19px;padding:2px 6px;text-align:center;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:5px;background:var(--steuertage-card-background,var(--card-background-color));font:inherit;font-size:11px;font-weight:600}.legend-pulse{font-weight:600}.legend-pulse .tracking-dot{animation:steuertage-tracking-pulse 1.8s ease-out infinite}.legend-status>.legend-divider{display:block;flex:0 0 1px;width:1px;height:16px;background:var(--steuertage-divider,var(--divider-color));opacity:.8}/* Compact, consistent configuration rows */.config-card dl{align-items:start;grid-auto-rows:minmax(0,auto);gap:12px;margin-top:20px}.config-card dl>div{display:grid;grid-template-columns:minmax(125px,.9fr) minmax(0,1.5fr);align-items:start;justify-content:initial;gap:8px 14px;min-height:0;padding:14px 16px}.config-card dt{line-height:1.35}.config-card dd{line-height:1.4}@media(max-width:700px){.config-card dl{grid-template-columns:1fr;gap:9px}.config-card dl>div{grid-template-columns:minmax(115px,.8fr) minmax(0,1.2fr);padding:12px 14px}}@media(prefers-reduced-motion:reduce){.legend-pulse .tracking-dot{animation:none}}@media(max-width:650px){.export-period .section-heading{flex-direction:column;align-items:stretch}.person-picker{width:100%;max-width:100%;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr);gap:6px}.person-picker select{width:100%;min-width:0;max-width:100%;box-sizing:border-box}}.backup-feedback{display:flex;align-items:flex-start;gap:12px;margin-top:16px;padding:16px;border:1px solid var(--divider-color);border-radius:14px;background:var(--secondary-background-color,var(--card-background-color))}.backup-feedback-icon{display:grid;place-items:center;width:28px;height:28px;flex:0 0 28px;border-radius:50%;font-weight:700;background:var(--info-color,#1976d2);color:var(--text-primary-color,#fff)}.backup-feedback.success{border-color:var(--success-color,#2e7d32)}.backup-feedback.success .backup-feedback-icon{background:var(--success-color,#2e7d32)}.backup-feedback.error{border-color:var(--error-color,#c62828)}.backup-feedback.error .backup-feedback-icon{background:var(--error-color,#c62828)}.backup-feedback strong{display:block;margin:2px 0 4px}.backup-feedback p{margin:0 0 10px;color:var(--secondary-text-color);line-height:1.5}.backup-actions{display:flex;flex-wrap:wrap;gap:10px}.restore-dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}.export-button.primary{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color);font-weight:600}.dialog-backdrop{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:20px;background:rgba(0,0,0,.48)}.restore-dialog{width:min(560px,100%);max-height:min(90vh,760px);overflow:auto;padding:24px;border:1px solid var(--divider-color);border-radius:18px;background:var(--card-background-color,var(--primary-background-color,Canvas));color:var(--primary-text-color);box-shadow:0 18px 60px rgba(0,0,0,.28)}.restore-dialog h3{font-size:22px;margin:4px 0 12px}.restore-summary{padding:12px 14px;border-radius:12px;background:var(--secondary-background-color,var(--primary-background-color));line-height:1.55}.restore-options{display:grid;gap:10px;margin:18px 0 0;padding:14px;border:1px solid var(--divider-color);border-radius:14px}.restore-options legend{padding:0 6px;font-weight:600}.restore-option{display:flex;align-items:flex-start;gap:12px;padding:12px;border:1px solid var(--divider-color);border-radius:12px;cursor:pointer}.restore-option:has(input:checked){border-color:var(--primary-color);box-shadow:0 0 0 1px var(--primary-color)}.restore-option input{margin:3px 0 0;accent-color:var(--primary-color)}.restore-option span{display:grid;gap:4px}.restore-option small{color:var(--secondary-text-color);line-height:1.45}.restore-progress{color:var(--primary-color);font-weight:600}.open-review-card{display:grid;gap:10px;margin:16px 0;padding:14px 16px;border:1px solid var(--divider-color);border-radius:14px;background:var(--secondary-background-color,var(--card-background-color))}.open-review-heading{display:flex;align-items:center;justify-content:space-between}.open-review-heading>div{display:grid;gap:3px}.open-review-heading strong{font-size:15px}.open-review-count{display:grid;place-items:center;min-width:30px;height:30px;padding:0 8px;border-radius:16px;background:var(--warning-color,#ed9b00);color:var(--text-primary-color,#fff);font-weight:700}.open-review-days{display:flex;flex-wrap:wrap;gap:8px}.review-day-chip{display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--divider-color);border-radius:10px;color:var(--primary-text-color);background:var(--card-background-color);font:inherit;text-align:left;cursor:pointer}.review-day-chip small{color:var(--secondary-text-color)}.review-day-chip.needs-review{border-color:var(--error-color,#c62828)}.review-day-chip.tracking{border-color:var(--primary-color)}.review-more{align-self:center;color:var(--secondary-text-color);font-size:13px}.open-review-card.all-clear{display:flex;align-items:center;gap:10px;color:var(--success-color,#2e7d32)}.open-review-card.all-clear strong,.open-review-card.all-clear small{display:block}.open-review-card.all-clear small{margin-top:3px;color:var(--secondary-text-color)}.open-review-check{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--success-color,#2e7d32);color:var(--text-primary-color,#fff);font-weight:700}@media(max-width:600px){.restore-dialog{padding:18px}.restore-dialog-actions{flex-direction:column-reverse}.restore-dialog-actions button{width:100%}}.app-disclaimer{display:grid;justify-items:center;gap:5px;max-width:820px;margin:30px auto 12px;padding:16px 14px 4px;border-top:1px solid var(--steuertage-divider,var(--divider-color));color:var(--steuertage-text,var(--primary-text-color));font-size:11px;line-height:1.55;text-align:center}.app-disclaimer p{margin:0}.disclaimer-label{color:var(--steuertage-text,var(--primary-text-color));font-size:11px;font-weight:700;letter-spacing:.1em}.disclaimer-caveat{font-weight:600}.calendar-head{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;justify-content:initial;flex-wrap:initial}.selection-mode-controls{grid-column:1;justify-self:start;min-width:0}.calendar-head h2{grid-column:2;min-width:max-content;flex:none}.calendar-navigation{grid-column:3;justify-self:end;display:flex;align-items:center;gap:6px}.data-disclosure{margin:12px 0;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background,var(--card-background-color)))}.data-disclosure>summary{display:grid;grid-template-columns:minmax(0,1fr) clamp(100px,30vw,140px) 16px;align-items:center;gap:12px;padding:15px 18px;cursor:pointer;font-weight:600;list-style:none}.data-disclosure>summary::-webkit-details-marker{display:none}.data-disclosure>summary:after{content:'⌄';justify-self:end;color:var(--secondary-text-color);font-size:18px;transition:transform .16s ease}.data-disclosure[open]>summary:after{transform:rotate(180deg)}.data-disclosure>summary small{margin:0;color:var(--secondary-text-color);font-size:12px;font-weight:500;text-align:center}.data-disclosure[open]>summary{border-bottom:1px solid var(--steuertage-divider,var(--divider-color))}.disclosure-content{padding:4px 16px 16px}.disclosure-content>p:first-child{margin-top:12px}.change-log-list{display:grid;gap:8px;margin:12px 0 0;padding:0;list-style:none}.change-log-list li{display:flex;align-items:center;padding:11px 12px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:10px}.change-log-list li span{display:grid;gap:4px}.change-log-list small{color:var(--secondary-text-color)}@media(max-width:600px){.calendar-head{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:6px}.selection-mode-controls{width:auto}.calendar-head h2{grid-column:2;flex-basis:auto;font-size:16px}.calendar-navigation{gap:4px}.app-disclaimer{margin-top:24px;padding-inline:6px}.data-disclosure>summary{padding:13px 14px;grid-template-columns:minmax(0,1fr) clamp(94px,30vw,120px) 16px}.disclosure-content{padding:4px 10px 12px}}.range-filter{display:grid;gap:10px;margin:14px 0;padding:14px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background,var(--card-background-color)))}.range-filter-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.range-filter-heading>div:first-child{display:grid;gap:3px}.range-filter-heading small,.range-filter>small{color:var(--secondary-text-color);font-size:12px}.range-filter-presets{display:flex;flex-wrap:wrap;gap:6px}.range-filter button{font:inherit;color:var(--primary-text-color);border:1px solid var(--divider-color);border-radius:999px;background:var(--card-background-color);padding:6px 10px;cursor:pointer}@media(max-width:600px){.range-filter-heading{align-items:flex-start;flex-direction:column}.range-filter-presets{width:100%}.range-filter-presets button{flex:1}}.top .data-management-button{margin-left:auto;flex:0 0 36px}.top .top-info-button{margin-left:0;flex:0 0 36px}.data-management-dialog{width:min(680px,calc(100vw - 32px));max-width:none;max-height:min(90dvh,900px);margin:auto;padding:0;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:20px;background:var(--steuertage-card-background,var(--card-background-color));color:var(--steuertage-text,var(--primary-text-color));box-shadow:var(--ha-card-box-shadow,0 16px 48px rgba(0,0,0,.28));overflow:auto}.data-management-dialog::backdrop{background:rgba(0,0,0,.48);backdrop-filter:blur(2px)}.data-management-content{padding:24px}.data-management-header{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin-bottom:18px}.data-management-header h2{margin:4px 0;font-size:22px}.data-management-header p{margin:4px 0;color:var(--secondary-text-color);line-height:1.45}.data-management-header .dialog-close-button{flex:0 0 auto}.data-management-dialog .backup-card,.restore-review-card{display:grid;gap:12px;padding:18px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--card-background-color))}.data-management-dialog .backup-card p,.restore-review-card p{margin:0;line-height:1.55}.data-management-dialog .backup-actions{margin-top:4px}.backup-launch{display:flex;justify-content:flex-end;margin:20px 0}.data-management-dialog .restore-options{margin:8px 0}.data-management-dialog .restore-dialog-actions{margin-top:16px}@media(max-width:600px){.data-management-content{padding:18px}.data-management-header h2{font-size:19px}.data-management-dialog .backup-actions{display:grid}.data-management-dialog .backup-actions button{width:100%}.data-management-dialog .restore-dialog-actions{flex-direction:column-reverse}.data-management-dialog .restore-dialog-actions button{width:100%}}.type-symbol svg{display:block;width:17px;height:17px;fill:currentColor}@media(max-width:650px){.top{display:grid;grid-template-columns:36px 40px minmax(0,1fr);grid-template-rows:auto auto;align-items:center;gap:8px 10px;padding:12px}.top ha-menu-button{grid-column:1;grid-row:1}.top .app-mark{grid-column:2;grid-row:1;width:40px;height:40px;flex:0 0 40px}.top .brand{grid-column:3;grid-row:1;min-width:0;gap:3px}.top .brand h1{font-size:20px;line-height:1.15}.top .brand p{font-size:12px;line-height:1.35}.top .brand-meta{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:10px}.top .data-management-button{grid-column:2;grid-row:2;justify-self:end;margin:0;flex:0 0 36px}.top .top-info-button{grid-column:3;grid-row:2;justify-self:end;margin:0;flex:0 0 36px}}.config-card{box-shadow:none;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background,var(--card-background-color)))}.config-card dl>div{box-shadow:none}.top-actions{display:flex;align-items:center;gap:8px;margin-left:auto;flex:0 0 auto}.top .data-management-button,.top .top-info-button{margin:0;flex:0 0 36px}.config-info-dialog .dialog-close-button{box-sizing:border-box;flex:0 0 36px;min-width:36px;min-height:36px;aspect-ratio:1;border-radius:50%}@media(max-width:650px){.top .top-actions{grid-column:3;grid-row:2;justify-self:end;margin:0}.top .data-management-button,.top .top-info-button{margin:0;flex:0 0 36px}}@media(max-width:650px){:host{height:auto;min-height:100dvh;overflow-y:visible;overscroll-behavior:auto}.page{box-sizing:border-box;min-height:100dvh;padding-bottom:max(10px,env(safe-area-inset-bottom,0px))}.range-filter{display:none}.app-disclaimer{margin-bottom:0}}@media(max-width:650px){.top{grid-template-columns:36px minmax(0,1fr);grid-template-rows:auto auto auto auto;align-items:start}.top ha-menu-button{grid-column:1;grid-row:1;align-self:start}.top .app-mark{grid-column:1/-1;grid-row:2;justify-self:center;width:40px;height:40px;flex:0 0 40px;margin-top:4px}.top .brand{grid-column:1/-1;grid-row:3;min-width:0;gap:3px;text-align:center;justify-items:center}.top .brand h1{font-size:20px;line-height:1.15}.top .brand p{font-size:12px;line-height:1.35}.top .brand-meta{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 10px;font-size:10px}.top .top-actions{grid-column:1/-1;grid-row:4;justify-self:end;margin:10px 0 0}}.app-version-meta{display:none}@media(max-width:650px){.top{grid-template-columns:36px 34px minmax(0,1fr) 72px;grid-template-rows:32px auto;align-items:center;gap:6px;padding:8px 10px;margin-bottom:12px}.top ha-menu-button{grid-column:1;grid-row:1;align-self:center;justify-self:center;width:32px;height:32px;--mdc-icon-size:20px}.top .top-actions{grid-column:3/-1;grid-row:1;justify-self:end;margin:0;gap:4px}.top .app-mark{grid-column:1;grid-row:2;justify-self:start;width:34px;height:34px;flex:0 0 34px;margin:0}.top .brand{grid-column:2/-1;grid-row:2;align-self:center;min-width:0;gap:2px;text-align:left;justify-items:start}.top .brand h1{font-size:17px;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.top .brand p{display:-webkit-box;min-width:0;max-width:100%;overflow:hidden;font-size:11px;line-height:1.2;-webkit-line-clamp:2;-webkit-box-orient:vertical}.top .brand-meta{display:none}.top .info-icon-button{width:32px;height:32px;min-width:32px;min-height:32px;flex:0 0 32px;font-size:17px}.app-version-meta{display:grid;gap:2px;margin:8px 0 0;text-align:center;font-size:10px;line-height:1.4}.range-filter-count{display:none}}@media(max-width:650px){.top{display:grid;box-sizing:border-box;grid-template-columns:38px minmax(0,1fr);grid-template-rows:38px auto;align-items:center;column-gap:12px;row-gap:10px;padding:12px 14px;margin:0 0 14px;min-width:0}.top ha-menu-button{grid-column:1;grid-row:1;justify-self:start;align-self:center;width:36px;height:36px;--mdc-icon-size:22px}.top .top-actions{grid-column:2;grid-row:1;justify-self:end;align-self:center;display:flex;gap:8px;margin:0;min-width:0}.top .data-management-button,.top .top-info-button,.top .info-icon-button{box-sizing:border-box;width:36px;height:36px;min-width:36px;min-height:36px;flex:0 0 36px;margin:0}.top .app-mark{grid-column:1;grid-row:2;justify-self:start;align-self:center;width:38px;height:38px;flex:0 0 38px;margin:0}.top .brand{grid-column:2;grid-row:2;align-self:center;justify-self:stretch;display:grid;min-width:0;max-width:100%;gap:4px;text-align:left;justify-items:start}.top .brand h1{margin:0;font-size:18px;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.top .brand p{display:-webkit-box;min-width:0;max-width:100%;margin:0;overflow:hidden;font-size:11px;line-height:1.3;-webkit-line-clamp:2;-webkit-box-orient:vertical}.top .brand-meta{display:none}.range-filter{display:grid;gap:0;margin:10px 0;padding:0;border:0;background:transparent}.range-filter-count{display:block;padding:8px 12px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:10px;background:var(--secondary-background-color,var(--steuertage-card-background,var(--card-background-color)));color:var(--primary-text-color);font-size:13px;font-weight:600;text-align:center}.range-filter-heading,.range-filter>small{display:none}.app-version-meta{margin:8px 0 0}}" + headerStyles + calendarStyles + buttonHoverStyles;
     }
-    this._updateView("<div class='page'><div class='top'><ha-menu-button></ha-menu-button><div class='app-mark'><img src='/steuertage_brand/icon.png?v=" + encodeURIComponent(this._panel?.config?.version || "") + "' alt='' loading='lazy'></div><div class='brand'><h1>Steuertage</h1><p>Arbeitsstätte- und Homeoffice-Tage für die Steuererklärung erfassen.</p><div class='brand-meta'><span>Version " + this._escape(this._panel?.config?.version || "–") + "</span><span class='developer-credit'><span aria-hidden='true'>•</span> Entwickelt von <a href='https://github.com/mongrelX15' target='_blank' rel='noopener noreferrer'>mongrelX15</a></span></div></div><div class='top-actions'>" + buildBadge + "<button type='button' class='top-action' data-action='config-info' aria-label='Funktionsweise anzeigen' title='Funktionsweise anzeigen'><ha-icon icon='mdi:information-outline' aria-hidden='true'></ha-icon></button></div></div><div class='tabs'><button data-tab='calendar' class='" + (tab === "calendar" ? "active" : "") + "'>Kalender</button><button data-tab='config' class='" + (tab === "config" ? "active" : "") + "'>Konfiguration</button><button data-tab='export' class='" + (tab === "export" ? "active" : "") + "'>Daten &amp; Export</button></div>" + content + "<footer class='app-disclaimer'><span class='disclaimer-label'>HINWEIS!</span><p>" + this._escape("Steuertage unterstützt die automatische Erfassung relevanter Daten auf Grundlage der in Home Assistant vorhandenen Erkennung.") + "</p><p>" + this._escape("Für Richtigkeit und Vollständigkeit Ihrer Steuererklärung tragen Sie die volle Verantwortung.") + "</p><span class='disclaimer-caveat'>Alle Angaben ohne Gewähr.</span><div class='app-version-meta'><span>Version " + this._escape(this._panel?.config?.version || "–") + "</span><span class='developer-credit'><span aria-hidden='true'>•</span> Entwickelt von <a href='https://github.com/mongrelX15' target='_blank' rel='noopener noreferrer'>mongrelX15</a></span></div></footer></div>");
+    this._updateView("<div class='page'><div class='top'><ha-menu-button></ha-menu-button><div class='app-mark'><img src='/steuertage_brand/icon.png?v=" + encodeURIComponent(this._panel?.config?.version || "") + "' alt='' loading='lazy'></div><div class='brand'><h1>Steuertage</h1><p>Arbeitsstätte- und Homeoffice-Tage für die Steuererklärung erfassen.</p><div class='brand-meta'><span>Version " + this._escape(this._panel?.config?.version || "–") + "</span><span class='developer-credit'><span aria-hidden='true'>•</span> Entwickelt von <a href='https://github.com/mongrelX15' target='_blank' rel='noopener noreferrer'>mongrelX15</a></span></div></div><div class='top-actions'>" + buildBadge + "<button type='button' class='top-action' data-action='config-info' aria-label='Funktionsweise anzeigen' title='Funktionsweise anzeigen'><ha-icon icon='mdi:information-outline' aria-hidden='true'></ha-icon></button></div></div><div class='tabs'><button data-tab='calendar' class='" + (tab === "calendar" ? "active" : "") + "'>Kalender</button><button data-tab='config' class='" + (tab === "config" ? "active" : "") + "'>Konfiguration</button><button data-tab='export' class='" + (tab === "export" ? "active" : "") + "'>Daten &amp; Export</button></div>" + this._frontendNoticeMarkup() + content + "<footer class='app-disclaimer'><span class='disclaimer-label'>HINWEIS!</span><p>" + this._escape("Steuertage unterstützt die automatische Erfassung relevanter Daten auf Grundlage der in Home Assistant vorhandenen Erkennung.") + "</p><p>" + this._escape("Für Richtigkeit und Vollständigkeit Ihrer Steuererklärung tragen Sie die volle Verantwortung.") + "</p><span class='disclaimer-caveat'>Alle Angaben ohne Gewähr.</span><div class='app-version-meta'><span>Version " + this._escape(this._panel?.config?.version || "–") + "</span><span class='developer-credit'><span aria-hidden='true'>•</span> Entwickelt von <a href='https://github.com/mongrelX15' target='_blank' rel='noopener noreferrer'>mongrelX15</a></span></div></footer></div>");
     for (const { element, top } of scrollPositions) {
       if (element.scrollTop !== top) element.scrollTop = top;
     }
@@ -2465,6 +3144,8 @@ class SteuertagePanel extends HTMLElement {
         exportPeriodRect.bottom > 0 && exportPeriodRect.top < window.innerHeight) {
       scrollPositions[0].element.scrollTop += exportPeriod.getBoundingClientRect().top - exportPeriodRect.top;
     }
+    this.shadowRoot.querySelector("[data-action='reload-frontend']")?.addEventListener("click",
+      () => window.location.reload(), { signal: this._viewListeners.signal });
     const menu = this.shadowRoot.querySelector("ha-menu-button");
     if (menu) menu.hass = this._hass;
     this.shadowRoot.querySelectorAll("details[data-disclosure-id]").forEach((details) => details.addEventListener("toggle", () => {
@@ -2477,9 +3158,9 @@ class SteuertagePanel extends HTMLElement {
     this.shadowRoot.querySelectorAll("[data-range-weekday]").forEach((button) => button.addEventListener("click", () => {
       const days = new Set(this._rangeWeekdays());
       const day = Number(button.dataset.rangeWeekday);
-      if (days.has(day) && days.size === 1) return;
       if (days.has(day)) days.delete(day); else days.add(day);
       this._setRangeWeekdays(days);
+      this._flashWeekdayColumn(day);
     }, { signal: this._viewListeners.signal }));
     this.shadowRoot.querySelectorAll("[data-tab]").forEach((button) => button.addEventListener("click", () => {
       const previousTab = this._tab;
@@ -2492,6 +3173,9 @@ class SteuertagePanel extends HTMLElement {
       if (this._tab === "calendar") this._loadEvents();
       if (this._tab === "export") this._loadExportEvents();
     }, { signal: this._viewListeners.signal }));
+    this.shadowRoot.querySelectorAll("[data-edit-person]").forEach((button) => {
+      button.addEventListener("click", () => this._editPersonSettings(button.dataset.editPerson), { signal: this._viewListeners.signal });
+    });
     this._renderDialog("[data-action='config-info']", this._configInfoMarkup());
     this._renderDialog("[data-open-data-management]", this._dataManagementMarkup(calendars),
       (dialog) => this._bindBackupActions(dialog), () => this._loadAutomaticBackups());
@@ -2557,7 +3241,6 @@ class SteuertagePanel extends HTMLElement {
     this.shadowRoot.querySelector("[data-action='prev']")?.addEventListener("click", () => {
       this._month = new Date(this._month.getFullYear(), this._month.getMonth() - 1, 1);
       this._clearDateSelection();
-      this._loadedMonth = "";
       this._render();
       this._loadEvents();
     }, { signal: this._viewListeners.signal });
@@ -2583,7 +3266,6 @@ class SteuertagePanel extends HTMLElement {
       const currentMonth = new Date(today.getFullYear(), today.getMonth(), 1);
       if (this._isoDate(currentMonth) !== this._isoDate(this._month)) {
         this._clearDateSelection();
-        this._loadedMonth = "";
       }
       this._month = currentMonth;
       this._selectDate(this._isoDate(today));
@@ -2593,7 +3275,6 @@ class SteuertagePanel extends HTMLElement {
     this.shadowRoot.querySelector("[data-action='next']")?.addEventListener("click", () => {
       this._month = new Date(this._month.getFullYear(), this._month.getMonth() + 1, 1);
       this._clearDateSelection();
-      this._loadedMonth = "";
       this._render();
       this._loadEvents();
     }, { signal: this._viewListeners.signal });
@@ -2602,7 +3283,7 @@ class SteuertagePanel extends HTMLElement {
       if (nextCalendar === this._calendarEntityId) return;
       this._calendarEntityId = nextCalendar;
       this._calendarInitialized = true;
-      this._loadedMonth = "";
+      this._loadedCalendarYear = "";
       this._events = [];
       this._clearDateSelection();
       this._render();
@@ -2643,7 +3324,7 @@ class SteuertagePanel extends HTMLElement {
     });
     this.shadowRoot.querySelector("[data-export-calendar]")?.addEventListener("change", (event) => {
       this._calendarEntityId = event.target.value; this._calendarInitialized = true;
-      this._loadedMonth = ""; this._events = []; this._exportKey = ""; this._exportEvents = null;
+      this._loadedCalendarYear = ""; this._events = []; this._exportKey = ""; this._exportEvents = null;
       this._historicalStatus = "";
       this._clearDateSelection();
       this._render();
@@ -2658,7 +3339,7 @@ class SteuertagePanel extends HTMLElement {
       if (this._isoDate(reviewMonth) !== this._isoDate(this._month)) this._clearDateSelection();
       this._month = reviewMonth;
       this._selectDate(date);
-      this._tab = "calendar"; this._loadedMonth = ""; this._render(); this._loadEvents();
+      this._tab = "calendar"; this._render(); this._loadEvents();
     }, { signal: this._viewListeners.signal }));
     this.shadowRoot.querySelectorAll("[data-delete-site]").forEach((button) => button.addEventListener("click",
       () => this._deleteHistoricalSite(button.dataset.deleteSite), { signal: this._viewListeners.signal }));
@@ -2757,4 +3438,5 @@ class SteuertagePanel extends HTMLElement {
   }
 }
 
-customElements.define("steuertage-panel", SteuertagePanel);
+const panelTag = PANEL_COMPONENT ? "steuertage-panel-" + PANEL_COMPONENT : "steuertage-panel";
+if (!customElements.get(panelTag)) customElements.define(panelTag, SteuertagePanel);

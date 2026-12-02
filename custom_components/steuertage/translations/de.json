@@ -7,17 +7,26 @@
         "data": {
           "person_entity": "Person",
           "office_zone": "Arbeitsstätten (Zonen)",
-          "threshold_hours": "Mindestanwesenheit bis ein Tag zählt (Stunden; Standard 2)"
+          "threshold_hours": "Mindestdauer in Stunden (Standard: 2)",
+          "regular_workdays": "Regelmäßige Arbeitstage (automatische Erkennung)"
         },
         "sections": {
           "homeoffice": {
             "name": "Homeoffice",
             "data": {
               "homeoffice_enabled": "Homeoffice-Erkennung verwenden",
-              "home_zone": "Home-Zone (optional; erforderlich bei aktivierter Homeoffice-Erkennung)",
-              "homeoffice_device": "Homeoffice-Gerät (optional; erforderlich bei aktivierter Homeoffice-Erkennung)"
+              "homeoffice_method": "Erkennungsmethode",
+              "home_zone": "Home-Zone",
+              "homeoffice_device": "Arbeitsrechner (optional)",
+              "force_entity_reachability": "Nur den Entitätszustand verwenden",
+              "homeoffice_signal": "Arbeitsstatus (optional)"
             },
-            "description": "Für die automatische Homeoffice-Erkennung brauchst du eine Zone für dein Zuhause und einen Gerätetracker (device_tracker) für deinen Arbeitsrechner. Eine Netzwerkintegration wie „FRITZ!Box Tools“ oder „UniFi Network“ kann erfassen, ob der Rechner im Heimnetz ist. Steuertage zählt die Zeit, in der du und dein Arbeitsrechner gleichzeitig zu Hause erkannt werden."
+            "description": "Wähle die Methode zur Homeoffice-Erkennung. Für die Rechnererreichbarkeit liefern FRITZ!Box Tools oder UniFi Network beispielsweise einen device_tracker.",
+            "data_description": {
+              "homeoffice_signal": "Mit einem eigenen Arbeitsstatus teilst du Steuertage mit, ob du gerade im Homeoffice arbeitest. Verwende dafür in Home Assistant eine Entität mit An/Aus-Zustand, die du zum Beispiel per Automation steuerst. An bedeutet, dass du im Homeoffice arbeitest. Aus bedeutet, dass du nicht im Homeoffice arbeitest.\n\nUnterstützt werden Binärsensoren, Umschalt-Helfer, Schalter und Lichter. Wähle eine Entität, wenn deine Erkennungsmethode den Arbeitsstatus verwendet.",
+              "homeoffice_device": "Erforderlich, wenn die Erkennungsmethode die Rechnererreichbarkeit verwendet.",
+              "force_entity_reachability": "Steuertage versucht normalerweise, deinen Arbeitsrechner über seine IP-Adresse per Ping zu erreichen.\n\nAktivierst du diese Option, verzichtet Steuertage auf die Ping-Prüfung und verwendet ausschließlich den Status der ausgewählten Entität.\n\nIst keine geeignete IP-Adresse verfügbar, kann Steuertage stattdessen den Entitätszustand verwenden. Dieser ist möglicherweise weniger zuverlässig als eine direkte Ping-Prüfung."
+            }
           },
           "work_calendar": {
             "name": "Arbeitskalender",
@@ -25,7 +34,7 @@
               "work_calendar_enabled": "Arbeitskalender verwenden",
               "work_calendar": "Kalender auswählen"
             },
-            "description": "Optional. Mit einem Home-Assistant-Kalender zählt die Zeit in der Arbeitszone nur während eines Arbeitstermins."
+            "description": "Wenn du einen Arbeitskalender verwendest, berücksichtigt Steuertage deine Anwesenheit an einer Arbeitsstätte nur während eines passenden Kalendereintrags. Auch ganztägige Termine werden berücksichtigt."
           },
           "holidays": {
             "name": "Gesetzliche Feiertage",
@@ -39,6 +48,9 @@
             },
             "description": "Optional. Wähle Land und bei Bedarf eine Region, um Feiertage im Kalender zu markieren."
           }
+        },
+        "data_description": {
+          "threshold_hours": "Lege fest, wie lange du mindestens an der Arbeitsstätte oder im Homeoffice arbeiten musst, damit Steuertage den Tag automatisch erkennt. Die Mindestdauer gilt für beide Arbeitsorte getrennt."
         }
       },
       "features": {
@@ -91,7 +103,11 @@
       "work_calendar_required": "Wähle einen Arbeitskalender.",
       "user_already_configured": "Diese ältere HA-Benutzerzuordnung ist bereits einer anderen Person zugewiesen.",
       "holiday_country_required": "Wähle ein Land für die Feiertage aus.",
-      "holiday_subdivision_invalid": "Dieses Regionskürzel wird für das gewählte Land nicht unterstützt."
+      "holiday_subdivision_invalid": "Dieses Regionskürzel wird für das gewählte Land nicht unterstützt.",
+      "invalid_homeoffice_method": "Wähle eine gültige Erkennungsmethode.",
+      "invalid_workdays": "Wähle gültige Wochentage.",
+      "homeoffice_signal_required": "Wähle für diese Erkennungsmethode eine Arbeitsstatus-Entität aus.",
+      "homeoffice_signal_invalid": "Wähle als Arbeitsstatus einen Binärsensor, Umschalt-Helfer, Schalter oder ein Licht."
     },
     "abort": {
       "already_configured": "Für diese Person ist bereits eine Steuertage-Konfiguration eingerichtet."
@@ -104,17 +120,26 @@
         "description": "Passe die Einstellungen für diese Person an.\n\n**Arbeitsstätte.** Lege in Home Assistant eine oder mehrere Zonen für deine Arbeitsorte an. Wähle die Person aus, deren Standort Home Assistant erfasst, zum Beispiel über die Home-Assistant-Companion-App. Der Schwellwert bestimmt, ab welcher Aufenthaltsdauer ein Tag automatisch zählt (Standard: 2 Stunden).",
         "data": {
           "office_zone": "Arbeitsstätten (Zonen)",
-          "threshold_hours": "Mindestanwesenheit bis ein Tag zählt (Stunden; Standard 2)"
+          "threshold_hours": "Mindestdauer in Stunden (Standard: 2)",
+          "regular_workdays": "Regelmäßige Arbeitstage (automatische Erkennung)"
         },
         "sections": {
           "homeoffice": {
             "name": "Homeoffice",
             "data": {
               "homeoffice_enabled": "Homeoffice-Erkennung verwenden",
-              "home_zone": "Home-Zone (optional; erforderlich bei aktivierter Homeoffice-Erkennung)",
-              "homeoffice_device": "Homeoffice-Gerät (optional; erforderlich bei aktivierter Homeoffice-Erkennung)"
+              "homeoffice_method": "Erkennungsmethode",
+              "home_zone": "Home-Zone",
+              "homeoffice_device": "Arbeitsrechner (optional)",
+              "force_entity_reachability": "Nur den Entitätszustand verwenden",
+              "homeoffice_signal": "Arbeitsstatus (optional)"
             },
-            "description": "Für die automatische Homeoffice-Erkennung brauchst du eine Zone für dein Zuhause und einen Gerätetracker (device_tracker) für deinen Arbeitsrechner. Eine Netzwerkintegration wie „FRITZ!Box Tools“ oder „UniFi Network“ kann erfassen, ob der Rechner im Heimnetz ist. Steuertage zählt die Zeit, in der du und dein Arbeitsrechner gleichzeitig zu Hause erkannt werden."
+            "description": "Wähle die Methode zur Homeoffice-Erkennung. Für die Rechnererreichbarkeit liefern FRITZ!Box Tools oder UniFi Network beispielsweise einen device_tracker.",
+            "data_description": {
+              "homeoffice_signal": "Mit einem eigenen Arbeitsstatus teilst du Steuertage mit, ob du gerade im Homeoffice arbeitest. Verwende dafür in Home Assistant eine Entität mit An/Aus-Zustand, die du zum Beispiel per Automation steuerst. An bedeutet, dass du im Homeoffice arbeitest. Aus bedeutet, dass du nicht im Homeoffice arbeitest.\n\nUnterstützt werden Binärsensoren, Umschalt-Helfer, Schalter und Lichter. Wähle eine Entität, wenn deine Erkennungsmethode den Arbeitsstatus verwendet.",
+              "homeoffice_device": "Erforderlich, wenn die Erkennungsmethode die Rechnererreichbarkeit verwendet.",
+              "force_entity_reachability": "Steuertage versucht normalerweise, deinen Arbeitsrechner über seine IP-Adresse per Ping zu erreichen.\n\nAktivierst du diese Option, verzichtet Steuertage auf die Ping-Prüfung und verwendet ausschließlich den Status der ausgewählten Entität.\n\nIst keine geeignete IP-Adresse verfügbar, kann Steuertage stattdessen den Entitätszustand verwenden. Dieser ist möglicherweise weniger zuverlässig als eine direkte Ping-Prüfung."
+            }
           },
           "work_calendar": {
             "name": "Arbeitskalender",
@@ -122,7 +147,7 @@
               "work_calendar_enabled": "Arbeitskalender verwenden",
               "work_calendar": "Kalender auswählen"
             },
-            "description": "Optional. Mit einem Home-Assistant-Kalender zählt die Zeit in der Arbeitszone nur während eines Arbeitstermins."
+            "description": "Wenn du einen Arbeitskalender verwendest, berücksichtigt Steuertage deine Anwesenheit an einer Arbeitsstätte nur während eines passenden Kalendereintrags. Auch ganztägige Termine werden berücksichtigt."
           },
           "holidays": {
             "name": "Gesetzliche Feiertage",
@@ -136,6 +161,9 @@
             },
             "description": "Optional. Wähle Land und bei Bedarf eine Region, um Feiertage im Kalender zu markieren."
           }
+        },
+        "data_description": {
+          "threshold_hours": "Lege fest, wie lange du mindestens an der Arbeitsstätte oder im Homeoffice arbeiten musst, damit Steuertage den Tag automatisch erkennt. Die Mindestdauer gilt für beide Arbeitsorte getrennt."
         }
       },
       "manage": {
@@ -183,10 +211,13 @@
       "work_calendar_required": "Wähle einen Arbeitskalender.",
       "user_already_configured": "Diese ältere HA-Benutzerzuordnung ist bereits einer anderen Person zugewiesen.",
       "holiday_country_required": "Wähle ein Land für die Feiertage aus.",
-      "holiday_subdivision_invalid": "Dieses Regionskürzel wird für das gewählte Land nicht unterstützt."
+      "holiday_subdivision_invalid": "Dieses Regionskürzel wird für das gewählte Land nicht unterstützt.",
+      "invalid_homeoffice_method": "Wähle eine gültige Erkennungsmethode.",
+      "invalid_workdays": "Wähle gültige Wochentage.",
+      "homeoffice_signal_required": "Wähle für diese Erkennungsmethode eine Arbeitsstatus-Entität aus.",
+      "homeoffice_signal_invalid": "Wähle als Arbeitsstatus einen Binärsensor, Umschalt-Helfer, Schalter oder ein Licht."
     }
-  }
-,
+  },
   "entity": {
     "sensor": {
       "day_type": {
@@ -228,6 +259,27 @@
     "binary_sensor": {
       "review_required": {
         "name": "Überprüfung erforderlich"
+      }
+    }
+  },
+  "selector": {
+    "homeoffice_method": {
+      "options": {
+        "reachability": "Rechnererreichbarkeit",
+        "combined": "Rechnererreichbarkeit und Arbeitsstatus",
+        "signal": "Arbeitsstatus",
+        "legacy": "Bisheriger Arbeitsstatus"
+      }
+    },
+    "regular_workdays": {
+      "options": {
+        "0": "Montag",
+        "1": "Dienstag",
+        "2": "Mittwoch",
+        "3": "Donnerstag",
+        "4": "Freitag",
+        "5": "Samstag",
+        "6": "Sonntag"
       }
     }
   }
