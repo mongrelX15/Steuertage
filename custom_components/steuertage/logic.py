@@ -37,6 +37,25 @@ METHODS = ("reachability", "combined", "signal")
 WEEKDAYS = tuple(str(day) for day in range(7))
 
 
+def normalize_computer_entities(value):
+    """Read both legacy single IDs and ordered selections without duplicates."""
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, (list, tuple)):
+        return []
+    return list(dict.fromkeys(
+        entity for entity in value if isinstance(entity, str)
+        and entity.startswith(("device_tracker.", "binary_sensor."))
+    ))
+
+
+def entity_only_computers(value, computers):
+    """Map the legacy global switch to the currently selected computers."""
+    return list(computers) if value is True else [
+        entity for entity in normalize_computer_entities(value) if entity in computers
+    ]
+
+
 def homeoffice_method(config):
     """Keep legacy binary sensors on their original detection path."""
     return config.get(HOME_OFFICE_METHOD) or (
@@ -136,6 +155,31 @@ def make_storage_key(entry_id: str) -> str:
     return f"{DOMAIN}_{entry_id}"
 
 
+def automatic_mixed_day(record: dict) -> bool:
+    """Read the recorded mixed result, with a fallback for older records."""
+    automatic = record.get("automatic_day_type")
+    if automatic is None and not record.get("manual_override"):
+        automatic = record.get("day_type")
+    if automatic == "office_and_home_office":
+        return True
+    if "mixed_day" in record:
+        return bool(record["mixed_day"])
+    return (
+        automatic in {"office", "home_office"}
+        and float(record.get("office_seconds", 0)) > 0
+        and float(record.get("homeoffice_seconds", 0)) > 0
+    )
+
+
+def primary_day_type(day_type: str, record: dict) -> str:
+    """Resolve legacy mixed types using the saved time totals."""
+    if day_type != "office_and_home_office":
+        return day_type
+    office = float(record.get("office_seconds", 0))
+    homeoffice = float(record.get("homeoffice_seconds", 0))
+    return "office" if office >= homeoffice else "home_office"
+
+
 def normalize_day_record(
     record: dict,
     *,
@@ -158,45 +202,41 @@ def normalize_day_record(
     manual_override = record.get("manual_override")
     if manual_override not in override_types:
         manual_override = None
-    automatic_day_type = record.get("automatic_day_type", day_type)
+    automatic_day_type = record.get("automatic_day_type", "no_work" if manual_override else day_type)
     if automatic_day_type not in day_types:
         automatic_day_type = "needs_review"
     # Older records may lack a separate automatic type for manual-only statuses.
     manual_only = {"vacation", "sick_leave", "business_trip"}
     if automatic_day_type in manual_only:
-        automatic_day_type = "needs_review"
+        automatic_day_type = "no_work"
     if day_type in manual_only and manual_override is None:
         manual_override = day_type
     change_history = record.get("change_history", [])
     if not isinstance(change_history, list):
         change_history = []
-    mixed_day = bool(record.get("mixed_day")) or (
-        day_type == "office_and_home_office"
-        or automatic_day_type == "office_and_home_office"
-        or (
-            office_seconds > 0
-            and homeoffice_seconds > 0
-            and (
-                day_type in {"office", "home_office", "office_and_home_office"}
-                or automatic_day_type in {"office", "home_office", "office_and_home_office"}
-            )
-        )
-    )
+    automatic_sites = record.get("automatic_office_site_ids", [] if manual_override else record.get("office_site_ids", []))
+    site_seconds = record.get("office_site_seconds")
+    site_seconds = {
+        site: float(seconds) for site, seconds in site_seconds.items()
+        if isinstance(site, str) and type(seconds) in (int, float)
+        and 0 < seconds <= office_seconds and math.isfinite(seconds)
+    } if isinstance(site_seconds, dict) else {}
     return {
         "day_type": manual_override or day_type,
         "automatic_day_type": automatic_day_type,
         "manual_override": manual_override,
-        "mixed_day": mixed_day,
+        "mixed_day": automatic_mixed_day({**record, "automatic_day_type": automatic_day_type}),
         "office_seconds": round(office_seconds),
         "homeoffice_seconds": round(homeoffice_seconds),
+        **({"office_site_seconds": site_seconds} if site_seconds else {}),
         "office_site_ids": list(dict.fromkeys(
             item for item in record.get("office_site_ids", [])
             if isinstance(item, str)
         )) if isinstance(record.get("office_site_ids"), list) else [],
         "automatic_office_site_ids": list(dict.fromkeys(
-            item for item in record.get("automatic_office_site_ids", record.get("office_site_ids", []))
+            item for item in automatic_sites
             if isinstance(item, str)
-        )) if isinstance(record.get("automatic_office_site_ids", record.get("office_site_ids", [])), list) else [],
+        )) if isinstance(automatic_sites, list) else [],
         "manual_office_site_ids": (
             list(dict.fromkeys(item for item in record["manual_office_site_ids"] if isinstance(item, str)))
             if isinstance(record.get("manual_office_site_ids"), list) else None
@@ -218,7 +258,7 @@ def find_person_configuration_conflicts(
     """Find duplicate person and Homeoffice tracker assignments."""
     errors: set[str] = set()
     person = values.get("person_entity")
-    tracker = values.get("homeoffice_device")
+    trackers = set(normalize_computer_entities(values.get(CONF_DEVICE_TRACKER)))
     legacy_user_id = values.get("ha_user_id") or None
     for config in configurations:
         if config.get("entry_id") == exclude_entry_id:
@@ -232,9 +272,9 @@ def find_person_configuration_conflicts(
         )
         if (
             homeoffice_enabled
-            and tracker
+            and trackers
             and current.get(CONF_HOME_OFFICE_ENABLED, True)
-            and current.get("homeoffice_device") == tracker
+            and trackers.intersection(normalize_computer_entities(current.get(CONF_DEVICE_TRACKER)))
         ):
             errors.add("device_already_configured")
         if legacy_user_id and current.get("ha_user_id") == legacy_user_id:

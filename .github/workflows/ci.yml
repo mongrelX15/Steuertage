@@ -19,9 +19,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  hassfest:
+    name: Home Assistant integration validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: home-assistant/actions/hassfest@master
+
   validate:
     name: Validate project
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Check out repository
@@ -59,3 +66,14 @@ jobs:
           else
             echo "No tests directory yet; automated tests skipped."
           fi
+
+      - name: Check mobile person settings layout
+        run: |
+          npm install --prefix "$RUNNER_TEMP/steuertage-browser" playwright@1.58.2
+          "$RUNNER_TEMP/steuertage-browser/node_modules/.bin/playwright" install --with-deps chromium
+          NODE_PATH="$RUNNER_TEMP/steuertage-browser/node_modules" node tests/person-settings-width.cjs
+
+      - name: Check person settings interactions in Chromium and WebKit
+        run: |
+          "$RUNNER_TEMP/steuertage-browser/node_modules/.bin/playwright" install --with-deps webkit
+          NODE_PATH="$RUNNER_TEMP/steuertage-browser/node_modules" node tests/person-settings-interaction.cjs

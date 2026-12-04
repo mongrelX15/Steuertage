@@ -17,15 +17,15 @@
               "homeoffice_enabled": "Homeoffice-Erkennung verwenden",
               "homeoffice_method": "Erkennungsmethode",
               "home_zone": "Home-Zone",
-              "homeoffice_device": "Arbeitsrechner (optional)",
-              "force_entity_reachability": "Nur den Entitätszustand verwenden",
+              "homeoffice_device": "Arbeitsrechner",
+              "force_entity_reachability": "Für alle Arbeitsrechner nur den Entitätszustand verwenden",
               "homeoffice_signal": "Arbeitsstatus (optional)"
             },
             "description": "Wähle die Methode zur Homeoffice-Erkennung. Für die Rechnererreichbarkeit liefern FRITZ!Box Tools oder UniFi Network beispielsweise einen device_tracker.",
             "data_description": {
               "homeoffice_signal": "Mit einem eigenen Arbeitsstatus teilst du Steuertage mit, ob du gerade im Homeoffice arbeitest. Verwende dafür in Home Assistant eine Entität mit An/Aus-Zustand, die du zum Beispiel per Automation steuerst. An bedeutet, dass du im Homeoffice arbeitest. Aus bedeutet, dass du nicht im Homeoffice arbeitest.\n\nUnterstützt werden Binärsensoren, Umschalt-Helfer, Schalter und Lichter. Wähle eine Entität, wenn deine Erkennungsmethode den Arbeitsstatus verwendet.",
-              "homeoffice_device": "Erforderlich, wenn die Erkennungsmethode die Rechnererreichbarkeit verwendet.",
-              "force_entity_reachability": "Steuertage versucht normalerweise, deinen Arbeitsrechner über seine IP-Adresse per Ping zu erreichen.\n\nAktivierst du diese Option, verzichtet Steuertage auf die Ping-Prüfung und verwendet ausschließlich den Status der ausgewählten Entität.\n\nIst keine geeignete IP-Adresse verfügbar, kann Steuertage stattdessen den Entitätszustand verwenden. Dieser ist möglicherweise weniger zuverlässig als eine direkte Ping-Prüfung."
+              "homeoffice_device": "Wähle eine oder mehrere Entitäten zur Erkennung deiner Arbeitsrechner aus. Mindestens eine davon muss erreichbar sein. Du kannst auch mehrere Netzwerkverbindungen desselben Rechners hinterlegen, beispielsweise WLAN und LAN.",
+              "force_entity_reachability": "Aktiviere den Schalter, wenn alle ausgewählten Arbeitsrechner nur über ihren Home-Assistant-Entitätszustand geprüft werden sollen. Individuelle Prüfmethoden stellst du im Steuertage-Arbeitsprofil ein."
             }
           },
           "work_calendar": {
@@ -130,15 +130,15 @@
               "homeoffice_enabled": "Homeoffice-Erkennung verwenden",
               "homeoffice_method": "Erkennungsmethode",
               "home_zone": "Home-Zone",
-              "homeoffice_device": "Arbeitsrechner (optional)",
-              "force_entity_reachability": "Nur den Entitätszustand verwenden",
+              "homeoffice_device": "Arbeitsrechner",
+              "force_entity_reachability": "Für alle Arbeitsrechner nur den Entitätszustand verwenden",
               "homeoffice_signal": "Arbeitsstatus (optional)"
             },
             "description": "Wähle die Methode zur Homeoffice-Erkennung. Für die Rechnererreichbarkeit liefern FRITZ!Box Tools oder UniFi Network beispielsweise einen device_tracker.",
             "data_description": {
               "homeoffice_signal": "Mit einem eigenen Arbeitsstatus teilst du Steuertage mit, ob du gerade im Homeoffice arbeitest. Verwende dafür in Home Assistant eine Entität mit An/Aus-Zustand, die du zum Beispiel per Automation steuerst. An bedeutet, dass du im Homeoffice arbeitest. Aus bedeutet, dass du nicht im Homeoffice arbeitest.\n\nUnterstützt werden Binärsensoren, Umschalt-Helfer, Schalter und Lichter. Wähle eine Entität, wenn deine Erkennungsmethode den Arbeitsstatus verwendet.",
-              "homeoffice_device": "Erforderlich, wenn die Erkennungsmethode die Rechnererreichbarkeit verwendet.",
-              "force_entity_reachability": "Steuertage versucht normalerweise, deinen Arbeitsrechner über seine IP-Adresse per Ping zu erreichen.\n\nAktivierst du diese Option, verzichtet Steuertage auf die Ping-Prüfung und verwendet ausschließlich den Status der ausgewählten Entität.\n\nIst keine geeignete IP-Adresse verfügbar, kann Steuertage stattdessen den Entitätszustand verwenden. Dieser ist möglicherweise weniger zuverlässig als eine direkte Ping-Prüfung."
+              "homeoffice_device": "Wähle eine oder mehrere Entitäten zur Erkennung deiner Arbeitsrechner aus. Mindestens eine davon muss erreichbar sein. Du kannst auch mehrere Netzwerkverbindungen desselben Rechners hinterlegen, beispielsweise WLAN und LAN.",
+              "force_entity_reachability": "Aktiviere den Schalter, wenn alle ausgewählten Arbeitsrechner nur über ihren Home-Assistant-Entitätszustand geprüft werden sollen. Individuelle Prüfmethoden stellst du im Steuertage-Arbeitsprofil ein."
             }
           },
           "work_calendar": {

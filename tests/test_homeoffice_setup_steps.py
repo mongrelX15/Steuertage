@@ -77,6 +77,11 @@ def _native_flows():
         "supported_countries": lambda: {},
         "_find_conflicts": lambda *args, **kwargs: set(),
     }
+    logic = ast.parse((COMPONENT / "logic.py").read_text())
+    helpers = [node for node in logic.body if getattr(node, "name", "") in {
+        "normalize_computer_entities", "entity_only_computers",
+    }]
+    nodes.extend(helpers)
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), "exec"), scope)
     return scope
 
@@ -101,9 +106,12 @@ def test_native_homeoffice_single_page_sources_validation_and_persistence():
         home = next(group for field, group in schema.items() if field.name == "homeoffice")
         fields = {field.name: (field, selector) for field, selector in home.items()}
         domains = ["binary_sensor", "input_boolean", "switch", "light"]
-        for key, domain in [(tracker, "device_tracker"), (signal, domains)]:
+        for key, domain in [(tracker, ["device_tracker", "binary_sensor"]), (signal, domains)]:
             assert fields[key][0].optional
             assert fields[key][1]["domain"] == domain
+        assert fields[tracker][1]["multiple"] is True
+        assert fields["force_entity_reachability"][1] == "bool"
+        assert fields["force_entity_reachability"][0].default is False
         assert not hasattr(flow, "async_step_homeoffice_sources")
 
         for method, required in [
@@ -126,19 +134,61 @@ def test_native_homeoffice_single_page_sources_validation_and_persistence():
                 partial = asyncio.run(submit({**draft, "homeoffice": {**draft["homeoffice"], tracker: "device_tracker.test"}}))
                 assert partial["errors"] == {"homeoffice": "homeoffice_signal_required"}
                 home_fields = next(group for field, group in partial["data_schema"].items() if field.name == "homeoffice")
-                assert next(field.default for field in home_fields if field.name == tracker) == "device_tracker.test"
+                assert next(field.default for field in home_fields if field.name == tracker) == ["device_tracker.test"]
             for domain in domains:
                 sources = {tracker: "device_tracker.test", signal: domain + ".test"}
                 complete = {**draft, "homeoffice": {**draft["homeoffice"], **sources}}
                 saved = asyncio.run(submit(complete))["data"]
                 assert saved["homeoffice_method"] == method
                 for key in (tracker, signal):
-                    assert saved[key] == (sources[key] if key in required else None)
+                    assert saved[key] == (([sources[key]] if key == tracker else sources[key]) if key in required else None)
             if signal in required:
                 unsupported = {**draft, "homeoffice": {
                     **draft["homeoffice"], tracker: "device_tracker.test", signal: "sensor.temperature",
                 }}
                 assert asyncio.run(submit(unsupported))["errors"] == {"homeoffice": "homeoffice_signal_invalid"}
+
+
+def test_native_reachability_switch_and_existing_per_computer_settings():
+    flows = _native_flows()
+
+    async def run_executor(job):
+        return job()
+
+    key = "force_entity_reachability"
+    wifi, lan = "device_tracker.wifi", "device_tracker.lan"
+    home = {
+        "homeoffice_enabled": True, "homeoffice_method": "reachability",
+        "home_zone": "zone.home", "homeoffice_device": [wifi, lan],
+    }
+    hass = SimpleNamespace(async_add_executor_job=run_executor, states={})
+    setup = flows["WorklogConfigFlow"]()
+    setup.hass = hass
+    for choice, expected in ((True, [wifi, lan]), (False, [])):
+        saved = asyncio.run(setup.async_step_user({
+            "person_entity": "person.example", "homeoffice": {**home, key: choice},
+        }))
+        assert saved["data"][key] == expected
+
+    options = flows["WorklogOptionsFlow"]()
+    options.hass = hass
+    for current, default, expected_when_off in (
+        ([], False, []), ([wifi], False, [wifi]), ([wifi, lan], True, []), (True, True, []),
+    ):
+        options.config_entry = SimpleNamespace(
+            entry_id="test", data={"person_entity": "person.example", **home, key: current}, options={},
+        )
+        schema = asyncio.run(options.async_step_init())["data_schema"]
+        fields = next(group for field, group in schema.items() if field.name == "homeoffice")
+        assert next(field.default for field in fields if field.name == key) is default
+        for choice, expected in ((True, [wifi, lan]), (False, expected_when_off)):
+            saved = asyncio.run(options.async_step_init({"homeoffice": {**home, key: choice}}))
+            assert saved["data"][key] == expected
+    options.config_entry.data[key] = [wifi]
+    saved = asyncio.run(options.async_step_init({
+        "homeoffice": {**home, "homeoffice_device": [lan], key: False},
+    }))
+    assert saved["data"][key] == []
 
 
 def test_backup_options_validate_final_assignments_and_preserve_legacy_sources():
@@ -195,10 +245,23 @@ def test_backup_options_validate_final_assignments_and_preserve_legacy_sources()
     swaps = flows["backup_restore_options"](hass, [
         (a, assignment("device_tracker.b")), (b, assignment("device_tracker.a")),
     ])
-    assert [values["homeoffice_device"] for _, values in swaps] == ["device_tracker.b", "device_tracker.a"]
+    assert [values["homeoffice_device"] for _, values in swaps] == [["device_tracker.b"], ["device_tracker.a"]]
     with pytest.raises(ValueError, match="Konflikt"):
         flows["backup_restore_options"](hass, [
             (a, assignment("device_tracker.b")), (b, assignment("device_tracker.b")),
         ])
     assert a.options["homeoffice_device"] == "device_tracker.a"
+    modern = {"person_settings": {
+        "homeoffice_method": "reachability",
+        "homeoffice_device": ["device_tracker.a", "device_tracker.lan", "device_tracker.a"],
+        "force_entity_reachability": ["device_tracker.lan"],
+    }}
+    values = flows["backup_restore_options"](hass, [(a, modern)])[0][1]
+    assert values["homeoffice_device"] == ["device_tracker.a", "device_tracker.lan"]
+    assert values["force_entity_reachability"] == ["device_tracker.lan"]
+    old = assignment("device_tracker.a")
+    old["person_settings"]["force_entity_reachability"] = True
+    values = flows["backup_restore_options"](hass, [(a, old)])[0][1]
+    assert values["homeoffice_device"] == values["force_entity_reachability"] == ["device_tracker.a"]
+
     assert b.options == {}

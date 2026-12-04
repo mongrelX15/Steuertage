@@ -17,15 +17,15 @@
               "homeoffice_enabled": "Use Homeoffice detection",
               "homeoffice_method": "Detection method",
               "home_zone": "Home zone",
-              "homeoffice_device": "Work computer (optional)",
-              "force_entity_reachability": "Use entity state only",
+              "homeoffice_device": "Work computers",
+              "force_entity_reachability": "Use only entity state for all work computers",
               "homeoffice_signal": "Work status (optional)"
             },
             "description": "Choose how to detect home office. For computer reachability, a device_tracker can be provided by FRITZ!Box Tools or UniFi Network.",
             "data_description": {
               "homeoffice_signal": "Use a work-status entity to tell Steuertage whether you are working from home. Choose an entity in Home Assistant that can turn on and off, for example through an automation. On means you are working from home. Off means you are not working from home.\n\nBinary sensors, toggle helpers, switches, and lights are supported. Select an entity if your detection method uses work status.",
-              "homeoffice_device": "Required when the detection method uses computer reachability.",
-              "force_entity_reachability": "Steuertage normally tries to reach your work computer by pinging its IP address.\n\nIf you enable this option, Steuertage skips the ping check and uses only the state of the selected entity.\n\nIf no suitable IP address is available, Steuertage can use the entity state instead. It may be less reliable than a direct ping check."
+              "homeoffice_device": "Select one or more entities for your work computers. At least one must be reachable. You can also add several network connections for the same computer, such as Wi-Fi and Ethernet.",
+              "force_entity_reachability": "Turn this on to use only the Home Assistant entity state for all selected work computers. For individual check methods, use the Steuertage work profile."
             }
           },
           "work_calendar": {
@@ -130,15 +130,15 @@
               "homeoffice_enabled": "Use Homeoffice detection",
               "homeoffice_method": "Detection method",
               "home_zone": "Home zone",
-              "homeoffice_device": "Work computer (optional)",
-              "force_entity_reachability": "Use entity state only",
+              "homeoffice_device": "Work computers",
+              "force_entity_reachability": "Use only entity state for all work computers",
               "homeoffice_signal": "Work status (optional)"
             },
             "description": "Choose how to detect home office. For computer reachability, a device_tracker can be provided by FRITZ!Box Tools or UniFi Network.",
             "data_description": {
               "homeoffice_signal": "Use a work-status entity to tell Steuertage whether you are working from home. Choose an entity in Home Assistant that can turn on and off, for example through an automation. On means you are working from home. Off means you are not working from home.\n\nBinary sensors, toggle helpers, switches, and lights are supported. Select an entity if your detection method uses work status.",
-              "homeoffice_device": "Required when the detection method uses computer reachability.",
-              "force_entity_reachability": "Steuertage normally tries to reach your work computer by pinging its IP address.\n\nIf you enable this option, Steuertage skips the ping check and uses only the state of the selected entity.\n\nIf no suitable IP address is available, Steuertage can use the entity state instead. It may be less reliable than a direct ping check."
+              "homeoffice_device": "Select one or more entities for your work computers. At least one must be reachable. You can also add several network connections for the same computer, such as Wi-Fi and Ethernet.",
+              "force_entity_reachability": "Turn this on to use only the Home Assistant entity state for all selected work computers. For individual check methods, use the Steuertage work profile."
             }
           },
           "work_calendar": {

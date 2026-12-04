@@ -182,6 +182,28 @@ def test_source_selection_and_workday_defaults_migrate(scenario):
     assert not workday_enabled(saturday, ["0", "1", "2", "3", "4"])
 
 
+def test_public_package_guard_rejects_private_test_entry_points(tmp_path):
+    import runpy
+    from pathlib import Path
+
+    root = Path(__file__).parents[1]
+    guard = root / "scripts" / "check-public-package.py"
+    if not guard.exists():
+        pytest.skip("Public checkout does not ship private release tooling")
+    check = runpy.run_path(str(guard))["check_public_package"]
+    component = tmp_path / "custom_components" / "steuertage"
+    component.mkdir(parents=True)
+    (component / "manifest.json").write_text("{}")
+    check(tmp_path)
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "test-isolated-detection.sh").touch()
+    with pytest.raises(ValueError, match="Private development file"):
+        check(tmp_path)
+    with pytest.raises(ValueError, match="Private development file"):
+        check(root)
+
+
 def test_restored_options_control_detection_after_reload(scenario, modules, monkeypatch):
     import sys
     from test_homeoffice_setup_steps import _native_flows
@@ -195,7 +217,8 @@ def test_restored_options_control_detection_after_reload(scenario, modules, monk
     settings = {
         "person_entity": "person.test", "office_zone": ["zone.office", "zone.branch"],
         "home_zone": "zone.home", "homeoffice_enabled": True, "homeoffice_method": "combined",
-        "homeoffice_device": "device_tracker.computer", "homeoffice_signal": "light.desk",
+        "homeoffice_device": ["device_tracker.computer", "device_tracker.lan"],
+        "force_entity_reachability": ["device_tracker.lan"], "homeoffice_signal": "light.desk",
         "regular_workdays": ["4"], "threshold_hours": 0.5,
     }
     source = scenario.person("source", **settings)
@@ -216,6 +239,9 @@ def test_restored_options_control_detection_after_reload(scenario, modules, monk
     reloaded = scenario.person("target", **plan[0][1])
     assert reloaded.homeoffice_method == "combined"
     assert reloaded.homeoffice_signal == "light.desk"
+    assert reloaded.homeoffice_device_entities == ["device_tracker.computer", "device_tracker.lan"]
+    assert not reloaded.computer_probes["device_tracker.computer"].force_entity
+    assert reloaded.computer_probes["device_tracker.lan"].force_entity
     assert reloaded.threshold_seconds == 1800
     assert reloaded.regular_workdays == ["4"]
     assert reloaded.office_zone_entities == ["zone.office", "zone.branch"]
@@ -645,3 +671,617 @@ def test_reachability_timer_independent_of_homeoffice_and_no_hint_with_work_stat
     s.tick(signal)
     assert signal.reachability_diagnostics() is None
     assert signal.computer_reachability is None
+
+
+def test_multiple_computers_share_one_timer_and_work_counter(scenario):
+    ids = ["device_tracker.computer", "device_tracker.lan"]
+    scenario.set_state(ids[1], "not_home")
+    person = scenario.person("multi", homeoffice_device=[*ids, ids[0]])
+    person.threshold_seconds = 30
+    scenario.tick(person)
+    start = person.reachability_diagnostics()["since"]
+    assert list(person.computer_probes) == ids
+    scenario.set_state(ids[1], "home")
+    scenario.tick(person, 60)
+    assert person.data["homeoffice_seconds"] == 60
+    scenario.set_state(ids[0], "not_home")
+    scenario.tick(person, 30)
+    assert person.reachability_diagnostics()["since"] == start
+    assert person.reachability_diagnostics()["duration_seconds"] == 90
+    person = scenario.person("multi", homeoffice_device=ids[::-1])
+    scenario.tick(person, 5)
+    assert person.reachability_diagnostics()["since"] == start
+    scenario.set_state(ids[1], "not_home")
+    scenario.tick(person, 5)
+    assert person.reachability_diagnostics()["status"] == "unreachable"
+    assert person.reachability_diagnostics()["since"] is None
+
+
+def test_multiple_computers_share_icmp_and_keep_other_confirmations(scenario, icmp):
+    wifi, lan = "device_tracker.computer", "device_tracker.lan"
+    first, second = "192.168.10.2", "192.168.10.3"
+    person = scenario.person("multi-icmp", homeoffice_device=[wifi, lan], homeoffice_method="combined")
+    scenario.set_state(wifi, "home", ip=first)
+    scenario.set_state(lan, "home", ip=first)
+    icmp.results[first] = True
+    icmp.tick(person)
+    assert icmp.calls == [first]
+    start = person.reachability_diagnostics()["since"]
+    scenario.set_state(wifi, "home", ip=second)
+    icmp.results[second] = None
+    icmp.tick(person, 60)
+    diagnostic = person.reachability_diagnostics()
+    assert diagnostic["since"] == start
+    assert [source["status"] for source in diagnostic["sources"]] == ["unavailable", "reachable"]
+    assert diagnostic["sources"][0]["issue"] == "probe_unavailable"
+    assert "duration_seconds" not in diagnostic["sources"][0]
+    assert diagnostic["sources"][1]["duration_seconds"] == 60
+    assert not diagnostic["show_group_duration"]
+    scenario.set_state("binary_sensor.work", "off")
+    icmp.tick(person, 60)
+    assert not person.data["homeoffice_active"]
+    assert not person.reachability_diagnostics()["long_reachability"]
+    icmp.results[first] = False
+    icmp.tick(person, 60)
+    assert person.reachability_diagnostics()["status"] == "unavailable"
+    assert person.reachability_diagnostics()["duration_paused"]
+    icmp.results[second] = False
+    icmp.tick(person, 60)
+    assert person.reachability_diagnostics()["status"] == "unreachable"
+    assert person.reachability_diagnostics()["since"] is None
+
+
+def test_multiple_computers_force_one_source_and_keep_group_hint(scenario, icmp, monkeypatch):
+    wifi, lan = "device_tracker.computer", "device_tracker.lan"
+    first, second = "192.168.10.2", "192.168.10.3"
+    monkeypatch.setattr(scenario.module, "REACHABILITY_LIMIT", timedelta(minutes=1))
+    person = scenario.person("multi-mode", homeoffice_device=[wifi, lan], force_entity_reachability=[lan])
+    scenario.set_state(wifi, "home", ip=first)
+    scenario.set_state(lan, "not_home", ip=second)
+    icmp.results[first] = True
+    icmp.tick(person)
+    start = person.reachability_diagnostics()["since"]
+    scenario.set_state(lan, "home", ip=second)
+    icmp.results[first] = False
+    icmp.tick(person, 61)
+    assert icmp.calls == [first, first]
+    assert person.reachability_diagnostics()["since"] == start
+    assert person.reachability_diagnostics()["long_reachability"]
+    assert person.entity_summary()["open_reviews"] == 0
+    signal = scenario.person("signal-only", homeoffice_device=[wifi, lan], homeoffice_method="signal")
+    icmp.tick(signal, 60)
+    assert not signal.computer_probes
+    assert signal.reachability_diagnostics() is None
+
+
+def test_manual_vacation_keeps_detection_and_restores_current_and_historical_results(scenario, modules, monkeypatch):
+    from datetime import date
+
+    from test_calendar import _calendar
+
+    s = scenario
+    backups, _, clock = modules
+    calendar = _calendar(monkeypatch).WorklogCalendar
+    settings = {"threshold_hours": 0.5}
+    person = s.person("manual-detection", **settings)
+    s.tick(person, 120)
+    day = person._date
+
+    def override(value):
+        asyncio.run(person.async_set_day_override(day, value, changed_by="test"))
+
+    def event():
+        return calendar._event_for_day(date.fromisoformat(day), person.export_history()[day], include_recorded_times=True)
+
+    override("vacation")
+    s.tick(person)
+    for _ in range(20):
+        s.tick(person, 90)
+    assert person.data["automatic_day_type"] == "home_office"
+    assert event().summary == "Urlaub"
+    s.set_state("person.test", "office", in_zones=["zone.office", "zone.branch"])
+    s.tick(person)
+    for _ in range(22):
+        s.tick(person, 90)
+    record = person.export_history()[day]
+    assert record["automatic_day_type"] == "office"
+    assert record["mixed_day"]
+    assert len(record["automatic_office_site_ids"]) == 2
+    assert record["office_seconds"] > record["homeoffice_seconds"] >= 1800
+    assert event().summary == "Urlaub"
+    assert "STEUERTAGE_MIXED:" not in event().description
+    assert "STEUERTAGE_SITES:" not in event().description
+    assert "STEUERTAGE_TIMES:" not in event().description
+    assert person.entity_summary()["office_month"] == 0
+    assert person.entity_summary()["homeoffice_year"] == 0
+
+    person = s.person("manual-detection", **settings)
+    assert event().summary == "Urlaub"
+    override("automatic")
+    assert event().summary == "Arbeitsstätte"
+    assert "STEUERTAGE_MIXED:true" in event().description
+
+    override("vacation")
+    document = asyncio.run(backups.async_full_backup([person], clock.now()))
+    s.tick(person, 86400)
+    person.threshold_seconds = record["office_seconds"] + 3600
+    asyncio.run(backups.async_restore_histories([(person, backups.backup_people(document)[0])], "replace"))
+    assert event().summary == "Urlaub"
+    override("automatic")
+    restored = person.export_history()[day]
+    for key in ("automatic_day_type", "mixed_day", "office_seconds",
+                "homeoffice_seconds", "automatic_office_site_ids", "office_site_seconds"):
+        assert restored[key] == record[key]
+    assert restored["office_site_ids"] == record["automatic_office_site_ids"]
+    assert event().summary == "Arbeitsstätte"
+    assert "STEUERTAGE_MIXED:true" in event().description
+    assert "STEUERTAGE_SITES:" in event().description
+    assert '"office_site_seconds":' in event().description
+
+
+def test_individual_reachability_survives_repeated_handoffs_and_restart(scenario):
+    wifi, lan = "device_tracker.computer", "device_tracker.lan"
+    settings = {"homeoffice_device": [wifi, lan]}
+    person = scenario.person("individual-timer", **settings)
+    scenario.set_state(lan, "not_home")
+
+    def diagnostic():
+        report = person.reachability_diagnostics()
+        return report, {source["entity_id"]: source for source in report["sources"]}
+
+    def advance(minutes):
+        for _ in range(minutes):
+            scenario.tick(person, 60)
+
+    scenario.tick(person)
+    initial_day = person._date
+    group, sources = diagnostic()
+    start = group["since"]
+    assert not group["show_group_duration"]
+    assert sources[wifi]["since"] == start
+    assert "since" not in sources[lan]
+
+    advance(120)
+    assert person._date != initial_day
+    scenario.set_state(lan, "home")
+    scenario.tick(person)
+    assert diagnostic()[0]["show_group_duration"]
+    advance(10)
+    scenario.set_state(wifi, "not_home")
+    scenario.tick(person)
+    group, sources = diagnostic()
+    assert group["show_group_duration"]
+    assert sources[wifi]["status"] == "previously_reachable"
+    assert sources[wifi]["duration_seconds"] == 130 * 60
+
+    advance(45)
+    scenario.set_state(wifi, "home")
+    scenario.tick(person)
+    advance(5)
+    scenario.set_state(lan, "not_home")
+    scenario.tick(person)
+    advance(55)
+    scenario.set_state(lan, "home")
+    scenario.tick(person)
+    advance(15)
+    scenario.set_state(wifi, "not_home")
+    scenario.tick(person)
+    advance(50)
+
+    person = scenario.person("individual-timer", **settings)
+    scenario.tick(person)
+    group, sources = diagnostic()
+    assert group["since"] == start
+    assert group["show_group_duration"]
+    assert group["duration_seconds"] == 300 * 60
+    assert sources[wifi]["status"] == "previously_reachable"
+    assert sources[wifi]["duration_seconds"] == 75 * 60
+    assert sources[wifi]["until"] > sources[wifi]["since"]
+    assert sources[lan]["duration_seconds"] == 65 * 60
+    assert not sources[lan]["until"]
+
+    scenario.set_state(lan, "not_home")
+    scenario.tick(person)
+    group, sources = diagnostic()
+    assert group["status"] == "unreachable"
+    assert not group["show_group_duration"]
+    assert all("duration_seconds" not in source for source in sources.values())
+    scenario.set_state(wifi, "home")
+    scenario.tick(person, 1)
+    group, sources = diagnostic()
+    assert not group["show_group_duration"]
+    assert sources[wifi]["since"] != start
+    assert "since" not in sources[lan]
+
+    person = scenario.person("individual-timer", homeoffice_device=[wifi])
+    scenario.tick(person)
+    report = person.reachability_diagnostics()
+    assert "sources" not in report
+    assert report["status"] == "reachable"
+
+
+def test_group_visibility_compares_exact_times_not_rounded_minutes(scenario):
+    wifi, lan = "device_tracker.computer", "binary_sensor.lan"
+    scenario.set_state(lan, "off")
+    person = scenario.person("short-handoff", homeoffice_device=[wifi, lan])
+    scenario.tick(person)
+    scenario.set_state(lan, "on")
+    scenario.tick(person, 1)
+    scenario.set_state(wifi, "not_home")
+    scenario.tick(person, 1)
+    report = person.reachability_diagnostics()
+    assert report["duration_minutes"] == 0
+    assert report["sources"][1]["duration_seconds"] == 1
+    assert report["show_group_duration"]
+
+
+def test_reachability_timeline_restores_known_spans_and_bounds_handoffs(scenario, monkeypatch):
+    s = scenario
+    wifi, lan = "device_tracker.computer", "binary_sensor.lan"
+    settings = {"homeoffice_device": [wifi, lan]}
+    s.set_state(lan, "on")
+    person = s.person("timeline", **settings)
+    s.tick(person, 120)
+    s.tick(person, 60)
+    old = person.reachability_diagnostics()
+    # Dev 64 stored confirmed per-source intervals but no daily samples.
+    next(iter(s.stores.values())).data.pop("reachability_day")
+    person = s.person("timeline", **settings)
+    seeded = person.reachability_diagnostics()["timeline"]["sources"]
+    assert seeded[wifi][0][1] == old["since"]
+    assert seeded[wifi] == seeded[lan]
+    s.tick(person, 30)
+    first = person.reachability_diagnostics()
+    assert first["since"] == old["since"]
+    assert first["timeline"]["sources"][wifi][1][1] > seeded[wifi][0][2]
+
+    s.tick(person, 60)
+    before = person.reachability_diagnostics()["timeline"]["sources"][wifi]
+    person = s.person("timeline", **settings)
+    s.tick(person, 60)
+    after = person.reachability_diagnostics()["timeline"]["sources"][wifi]
+    assert len(after) == len(before) + 1
+    assert [span[:3] for span in after[:-1]] == [span[:3] for span in before]
+    assert all(not span[3] for span in after[:-1])
+    assert after[-1][1] > after[-2][2]
+    assert after[-1][3]
+
+    monkeypatch.setattr(s.module, "REACHABILITY_SPAN_LIMIT", 4)
+    for index in range(10):
+        s.set_state(wifi, "home" if index % 2 else "not_home")
+        s.tick(person, 60)
+    spans = person.reachability_diagnostics()["timeline"]["sources"][wifi]
+    # The running deque retains its original bound. Restoring uses the new bound.
+    person = s.person("timeline", **settings)
+    s.tick(person, 60)
+    bounded = person.reachability_diagnostics()["timeline"]["sources"][wifi]
+    assert len(bounded) == 4 < len(spans)
+    assert bounded[0][1] > first["since"]
+
+    s.set_state(wifi, "not_home")
+    s.set_state(lan, "off")
+    s.tick(person, 60)
+    offline = person.reachability_diagnostics()
+    assert offline["since"] is None
+    assert offline["timeline"]["duration_seconds"] > 0
+    assert len(offline["timeline"]["sources"][lan]) > 1
+    s.set_state(lan, "on")
+    s.tick(person, 60)
+    report = person.reachability_diagnostics()
+    assert report["since"] != first["since"]
+    assert len(report["timeline"]["sources"][lan]) >= len(offline["timeline"]["sources"][lan])
+    changed = s.person("timeline", homeoffice_device=[lan]).reachability_diagnostics()["timeline"]
+    assert changed["entities"] == [lan]
+    assert list(changed["sources"]) == [lan]
+    assert changed["sources"][lan][-1][:3] == report["timeline"]["sources"][lan][-1][:3]
+
+
+def test_reachability_timeline_keeps_probe_failures_and_address_changes_unknown(scenario, icmp):
+    wifi, lan = "device_tracker.computer", "binary_sensor.lan"
+    old_ip, new_ip = "192.168.10.2", "192.168.10.3"
+    scenario.set_state(lan, "on")
+    scenario.set_state(wifi, "home", ip=old_ip)
+    person = scenario.person("timeline-icmp", homeoffice_device=[wifi, lan], force_entity_reachability=[lan])
+    icmp.results[old_ip] = True
+    icmp.tick(person, 120)
+    icmp.tick(person, 60)
+    icmp.results[old_ip] = None
+    icmp.tick(person, 60)
+    assert not person.reachability_diagnostics()["timeline"]["sources"][wifi][0][3]
+    scenario.set_state(wifi, "home", ip=new_ip)
+    icmp.results[new_ip] = False  # No positive reply on this address yet.
+    icmp.tick(person, 60)
+    assert len(person.reachability_diagnostics()["timeline"]["sources"][wifi]) == 1
+    icmp.results[new_ip] = True
+    icmp.tick(person, 60)
+    icmp.results[new_ip] = False
+    icmp.tick(person, 60)
+    spans = person.reachability_diagnostics()["timeline"]["sources"][wifi]
+    assert [span[0] for span in spans] == ["reachable", "reachable", "unreachable"]
+    assert spans[0][2] < spans[1][1]
+    assert icmp.calls == [old_ip, old_ip, old_ip, new_ip, new_ip, new_ip]
+
+
+def test_reachability_span_limit_is_applied_during_live_tracking(scenario, monkeypatch):
+    s = scenario
+    monkeypatch.setattr(s.module, "REACHABILITY_SPAN_LIMIT", 4)
+    wifi, lan = "device_tracker.computer", "binary_sensor.lan"
+    s.set_state(lan, "on")
+    person = s.person("timeline-cap", homeoffice_device=[wifi, lan])
+    s.tick(person)
+    for index in range(10):
+        s.set_state(wifi, "home" if index % 2 else "not_home")
+        s.tick(person, 60)
+    data = person._reachability_day_storage()
+    assert len(data["spans"][wifi]) == 4
+    assert len(data["spans"][lan]) == 1
+    assert data["spans"][wifi][0][1] > data["start"]
+
+
+def test_daily_timeline_retains_single_computer_sessions_while_off_and_after_restart(scenario):
+    s = scenario
+    wifi = "device_tracker.computer"
+    person = s.person("one-computer-day")
+    s.tick(person, 120)
+    s.tick(person, 60)
+    s.set_state(wifi, "not_home")
+    s.tick(person, 60)
+    s.tick(person, 60)
+    before = person.reachability_diagnostics()
+    assert before["status"] == "unreachable"
+    assert before["since"] is None
+    assert before["timeline"]["duration_seconds"] == 60
+    assert before["timeline"]["entities"] == [wifi]
+    assert [span[0] for span in before["timeline"]["sources"][wifi]] == ["reachable", "unreachable"]
+
+    person = s.person("one-computer-day")
+    assert person.reachability_diagnostics()["timeline"]["duration_seconds"] == 60
+    s.set_state(wifi, "home")
+    s.tick(person, 60)
+    s.tick(person, 60)
+    after = person.reachability_diagnostics()
+    assert after["duration_seconds"] == 60
+    assert after["timeline"]["duration_seconds"] == 120
+    assert after["timeline"]["sources"][wifi][-1][3]
+
+
+def test_daily_timeline_clips_at_midnight_without_resetting_running_timer(scenario):
+    s = scenario
+    person = s.person("midnight")
+    s.tick(person)
+    s.tick(person, 90)
+    yesterday = person.reachability_diagnostics()
+    s.tick(person, 90)
+    today = person.reachability_diagnostics()
+    assert today["since"] == yesterday["since"]
+    assert today["duration_seconds"] == 180
+    assert today["timeline"]["duration_seconds"] == 60
+    assert today["timeline"]["combined"][0][1] == today["timeline"]["start"]
+    assert today["timeline"]["start"] == yesterday["timeline"]["end"]
+    assert person._reachability_day_storage()["start"] == today["timeline"]["start"]
+
+
+def test_daily_timeline_counts_overlapping_connections_once(scenario):
+    s = scenario
+    wifi, lan = "device_tracker.computer", "binary_sensor.lan"
+    s.set_state(lan, "off")
+    person = s.person("daily-union", homeoffice_device=[wifi, lan])
+    s.tick(person, 120)
+    s.set_state(lan, "on")
+    s.tick(person, 60)
+    s.tick(person, 60)
+    s.set_state(wifi, "not_home")
+    s.tick(person, 60)
+    timeline = person.reachability_diagnostics()["timeline"]
+    assert timeline["duration_seconds"] == 180
+    assert len(timeline["combined"]) == 1
+    assert timeline["combined"][0][0] == "reachable"
+    assert timeline["combined"][0][3]
+
+
+@pytest.mark.parametrize(("month", "day", "hours"), [(3, 29, 23), (10, 25, 25)])
+def test_daily_timeline_uses_actual_length_of_local_dst_day(scenario, month, day, hours):
+    from zoneinfo import ZoneInfo
+
+    local = datetime(2026, month, day, 12, tzinfo=ZoneInfo("Europe/Berlin"))
+    start, end = scenario.module.WorklogCoordinator._reachability_day_bounds(local)
+    assert end - start == timedelta(hours=hours)
+    assert start.astimezone(local.tzinfo).hour == end.astimezone(local.tzinfo).hour == 0
+    assert end.astimezone(local.tzinfo).date() - start.astimezone(local.tzinfo).date() == timedelta(days=1)
+
+
+def test_daily_timeline_restores_observed_dev65_spans_with_unknown_prefix(scenario):
+    s = scenario
+    wifi, lan = "device_tracker.computer", "binary_sensor.lan"
+    s.set_state(lan, "on")
+    settings = {"homeoffice_device": [wifi, lan]}
+    person = s.person("timeline-upgrade", **settings)
+    s.tick(person, 180)
+    s.tick(person, 60)
+    original = person.reachability_diagnostics()["timeline"]
+    stored = next(iter(s.stores.values())).data
+    stored["computer_reachability"]["spans"] = stored.pop("reachability_day")["spans"]
+    person = s.person("timeline-upgrade", **settings)
+    result = person.reachability_diagnostics()["timeline"]
+    assert result["duration_seconds"] == original["duration_seconds"] == 60
+    assert result["combined"][0][1] > result["start"]
+    assert result["sources"][wifi][0][:3] == original["sources"][wifi][0][:3]
+    assert not result["sources"][wifi][0][3]
+
+
+def test_daily_timeline_reuses_earlier_icmp_start_and_repairs_existing_partial_span(scenario, icmp):
+    s = scenario
+    device = "device_tracker.computer"
+    ip = "192.168.10.2"
+    s.set_state(device, "home", ip=ip)
+    icmp.results[ip] = True
+    person = s.person("earlier-timer")
+    icmp.tick(person, 14 * 3600 + 19 * 60)  # 14:17 on the next day, with no UI reads.
+    saved = next(iter(s.stores.values())).data
+    confirmed = datetime.fromisoformat(saved["computer_reachability"]["confirmed"])
+    started = confirmed - timedelta(hours=7, minutes=5)
+    partial_start = confirmed - timedelta(hours=2, minutes=36)
+    saved["computer_reachability"]["since"] = started.isoformat()
+    saved["reachability_day"]["spans"][device] = [["reachable", partial_start.isoformat(), confirmed.isoformat()]]
+
+    person = s.person("earlier-timer")
+    icmp.tick(person)
+    report = person.reachability_diagnostics()
+    assert report["duration_seconds"] == report["timeline"]["duration_seconds"] == 7 * 3600 + 5 * 60
+    assert report["timeline"]["sources"][device] == [["reachable", started.isoformat(), confirmed.isoformat(), True]]
+    person = s.person("earlier-timer")
+    assert len(person.reachability_diagnostics()["timeline"]["sources"][device]) == 1
+    assert len(icmp.calls) == 2
+
+
+def test_restored_daily_span_starts_at_today_midnight(scenario):
+    s = scenario
+    person = s.person("earlier-timer-midnight")
+    s.tick(person)
+    s.tick(person, 90)
+    s.tick(person, 90)
+    stored = next(iter(s.stores.values())).data
+    stored.pop("reachability_day")
+    person = s.person("earlier-timer-midnight")
+    report = person.reachability_diagnostics()
+    assert report["duration_seconds"] == 180
+    assert report["timeline"]["duration_seconds"] == 60
+    assert report["timeline"]["combined"][0][1] == report["timeline"]["start"]
+
+
+def test_group_timer_alone_does_not_create_per_device_timeline(scenario):
+    s = scenario
+    lan = "binary_sensor.lan"
+    s.set_state(lan, "on")
+    settings = {"homeoffice_device": ["device_tracker.computer", lan]}
+    person = s.person("legacy-group-timer", **settings)
+    s.tick(person, 120)
+    s.tick(person, 60)
+    stored = next(iter(s.stores.values())).data
+    stored.pop("reachability_day")
+    stored["computer_reachability"].pop("source_intervals")
+    person = s.person("legacy-group-timer", **settings)
+    report = person.reachability_diagnostics()
+    assert report["duration_seconds"] == 60
+    assert report["timeline"]["sources"] == {}
+    assert report["timeline"]["duration_seconds"] == 0
+
+
+def test_work_progress_counts_overlapping_zones_once_and_keeps_individual_times(scenario):
+    s = scenario
+    settings = {"threshold_hours": 0.5}
+    person = s.person("work-progress-sites", **settings)
+    s.set_state("person.test", "office", in_zones=["zone.office", "zone.branch"])
+    s.tick(person)
+    s.set_state("person.test", "branch", in_zones=["zone.branch"])
+    s.tick(person, 60)
+    s.tick(person, 30)
+    office = person.detection_progress()["office"]
+    assert office["seconds"] == 90
+    assert office["remaining"] == 1710
+    assert office["visited"] == 2
+    assert sorted(site["seconds"] for site in office["sites"].values()) == [60, 90]
+    assert sum(site["present"] for site in office["sites"].values()) == 1
+
+    person = s.person("work-progress-sites", **settings)
+    s.tick(person)
+    assert person.detection_progress()["office"] == office
+    s.tick(person, 30)
+    progress = person.detection_progress()
+    assert progress["date"] == "2026-11-28"
+    assert progress["office"]["seconds"] == 0
+    assert progress["office"]["visited"] == 0
+    assert all(site["seconds"] == 0 for site in progress["office"]["sites"].values())
+    assert sorted(person.export_history()["2026-11-27"]["office_site_seconds"].values()) == [60, 90]
+
+
+@pytest.mark.parametrize("first,second", [("office", "home"), ("home", "office")])
+def test_work_progress_reports_second_area_and_manual_override_without_changing_detection(scenario, first, second):
+    s = scenario
+    person = s.person("work-progress-" + first, homeoffice_method="signal", threshold_hours=0.5)
+    person.threshold_seconds = 60
+    s.tick(person, 120)
+    s.set_state("person.test", first)
+    s.tick(person)
+    s.tick(person, 60)
+    assert person.detection_progress()[first]["remaining"] == 0
+
+    s.set_state("person.test", second)
+    s.tick(person)
+    s.tick(person, 10)
+    progress = person.detection_progress()
+    assert (progress[second]["seconds"], progress[second]["remaining"]) == (10, 50)
+    assert progress[second]["active"] and progress[second]["valid"]
+    assert person.data["mixed_day"]  # The existing rule requires the minimum at one work area.
+
+    def override(value):
+        asyncio.run(person.async_set_day_override(progress["date"], value, changed_by="test"))
+
+    override("vacation")
+    s.set_state("person.test", "unavailable")
+    s.tick(person, 5)
+    paused = person.detection_progress()
+    assert paused["manual"] and not paused[second]["valid"] and not paused[second]["active"]
+    assert paused[second]["seconds"] == 15
+    s.tick(person, 10)
+    assert person.detection_progress()[second]["seconds"] == 15
+    assert person.data["day_type"] == "vacation"
+
+    s.set_state("person.test", second)
+    s.tick(person)
+    override("automatic")
+    assert not person.detection_progress()["manual"]
+    s.tick(person, 45)
+    assert all(person.detection_progress()[kind]["remaining"] == 0 for kind in (first, second))
+    assert person.data["day_type"] == "office"  # The existing tie-break is retained.
+
+
+@pytest.mark.parametrize(("method", "keys"), [
+    ("reachability", {"home_zone", "computer"}),
+    ("signal", {"home_zone", "work_status"}),
+    ("combined", {"home_zone", "computer", "work_status"}),
+    ("legacy", {"work_status"}),
+])
+def test_homeoffice_diagnostics_only_show_configured_signals(scenario, method, keys):
+    s = scenario
+    person = s.person("diagnostics", homeoffice_method=method,
+                      **({"work_signal": "binary_sensor.work"} if method == "legacy" else {}))
+    s.tick(person)
+    diagnostic = person.homeoffice_diagnostics()
+    assert set(diagnostic["inputs"]) == keys
+    assert {key for key, value in diagnostic["inputs"].items() if value["state"] is True} == keys
+
+
+def test_homeoffice_timeline_credits_only_detector_intervals_and_keeps_restart_gap(scenario):
+    from datetime import datetime
+
+    s = scenario
+    options = {"homeoffice_method": "combined"}
+    person = s.person("diagnostics-history", **options)
+    s.set_state("binary_sensor.work", "off")
+    s.tick(person)
+    s.set_state("binary_sensor.work", "on")
+    s.tick(person, 10)
+    s.set_state("binary_sensor.work", "unavailable")
+    s.tick(person, 30)
+    diagnostic = person.homeoffice_diagnostics()
+    assert diagnostic["inputs"]["work_status"]["state"] is None
+    assert diagnostic["inputs"]["home_zone"]["today_seconds"] == 40
+    assert diagnostic["timeline"]["duration_seconds"] == 30
+    assert [span[0] for span in diagnostic["timeline"]["sources"]["credited"]] == ["unreachable", "reachable"]
+
+    person = s.person("diagnostics-history", **options)
+    s.set_state("binary_sensor.work", "on")
+    s.tick(person, 20)
+    s.tick(person, 10)
+    timeline = person.homeoffice_diagnostics()["timeline"]
+    positive = [(datetime.fromisoformat(begin), datetime.fromisoformat(end))
+                for state, begin, end, _ in timeline["sources"]["credited"] if state == "reachable"]
+    assert sum((end - begin).total_seconds() for begin, end in positive) == timeline["duration_seconds"] == 40
+    assert (positive[1][0] - positive[0][1]).total_seconds() == 20
+    assert person.detection_progress()["home"]["seconds"] == 40
+
+    person = s.person("diagnostics-history", homeoffice_method="signal")
+    s.tick(person)
+    assert set(person.homeoffice_diagnostics()["inputs"]) == {"home_zone", "work_status"}
+    assert person.homeoffice_diagnostics()["timeline"]["duration_seconds"] == 40

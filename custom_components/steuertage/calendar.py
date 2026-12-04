@@ -20,6 +20,7 @@ from .const import (
     PANEL_VERSION,
 )
 from .coordinator import WorklogCoordinator
+from .logic import automatic_mixed_day, primary_day_type
 
 DAY_LABELS = {
     "no_work": "Kein Arbeitstag",
@@ -62,6 +63,8 @@ class WorklogCalendar(CoordinatorEntity[WorklogCoordinator], CalendarEntity):
         self._published_event = None
         self._published_revision = None
         self._published_reachability = None
+        self._published_progress = None
+        self._published_homeoffice = None
         self._attr_device_info = {
             "identifiers": {(DOMAIN, entry.entry_id)},
             "name": f"Steuertage – {coordinator.person_name}",
@@ -74,8 +77,12 @@ class WorklogCalendar(CoordinatorEntity[WorklogCoordinator], CalendarEntity):
         current_event = self.event
         revision = self.coordinator.calendar_revision
         reachability = self.coordinator.reachability_diagnostics()
-        diagnostics_changed = reachability != self._published_reachability
-        self._published_reachability = reachability
+        progress = self.coordinator.detection_progress()
+        diagnostics_changed = (reachability, progress) != (self._published_reachability, self._published_progress)
+        self._published_reachability, self._published_progress = reachability, progress
+        homeoffice = self.coordinator.homeoffice_diagnostics()
+        diagnostics_changed = diagnostics_changed or homeoffice != self._published_homeoffice
+        self._published_homeoffice = homeoffice
         if (current_event, revision) == (self._published_event, self._published_revision):
             if diagnostics_changed:
                 self.async_write_ha_state()
@@ -100,13 +107,21 @@ class WorklogCalendar(CoordinatorEntity[WorklogCoordinator], CalendarEntity):
             "worklog_office_zone_entities": self.coordinator.office_zone_entities,
             "worklog_office_sites": self.coordinator.panel_office_sites(),
             "worklog_device_tracker": self.coordinator.homeoffice_device_entity,
+            "worklog_device_trackers": list(getattr(self.coordinator, "computer_probes", {})),
             "worklog_computer_reachability": self.coordinator.reachability_diagnostics(),
+            "worklog_homeoffice_diagnostics": self.coordinator.homeoffice_diagnostics(),
+            "worklog_detection_progress": self.coordinator.detection_progress(),
             "worklog_homeoffice_signal": self.coordinator.homeoffice_signal,
             "worklog_legacy_signal": self.coordinator.legacy_signal_entity,
             "worklog_threshold_hours": self.coordinator.threshold_hours,
             "worklog_threshold_minutes": self.coordinator.threshold_minutes,
             "worklog_regular_workdays": self.coordinator.regular_workdays,
             "worklog_homeoffice_enabled": self.coordinator.homeoffice_enabled,
+            "worklog_homeoffice_method": (
+                "legacy" if getattr(self.coordinator, "legacy_mode", False)
+                else method if (method := getattr(self.coordinator, "homeoffice_method", None)) in {"signal", "combined"}
+                else "reachability"
+            ),
             "worklog_homeoffice_years": self.coordinator.homeoffice_years(),
             "worklog_work_calendar_entity": self.coordinator.work_calendar_entity,
             "worklog_holiday_country": self._holiday_country,
@@ -132,7 +147,7 @@ class WorklogCalendar(CoordinatorEntity[WorklogCoordinator], CalendarEntity):
         return self.coordinator._history.get(day.isoformat())
 
     @staticmethod
-    def _event_for_day(day: date, record: dict[str, Any]) -> CalendarEvent | None:
+    def _event_for_day(day: date, record: dict[str, Any], *, include_recorded_times: bool = False) -> CalendarEvent | None:
         """Create an all-day event including the full manual-change history."""
         day_type = record.get("day_type", "needs_review")
         # A future automatic date with no recorded signal has not yet been
@@ -147,46 +162,41 @@ class WorklogCalendar(CoordinatorEntity[WorklogCoordinator], CalendarEntity):
             return None
         automatic = record.get("automatic_day_type", day_type)
         manual_override = record.get("manual_override")
-        office_seconds = float(record.get("office_seconds", 0))
-        homeoffice_seconds = float(record.get("homeoffice_seconds", 0))
-        mixed_day = bool(record.get("mixed_day")) or (
-            day_type == "office_and_home_office"
-            or automatic == "office_and_home_office"
-            or (
-                office_seconds > 0
-                and homeoffice_seconds > 0
-                and (
-                    day_type in {"office", "home_office", "office_and_home_office"}
-                    or automatic in {"office", "home_office", "office_and_home_office"}
-                )
-            )
+        mixed_day = (
+            manual_override == "office_and_home_office"
+            if manual_override
+            else day_type in {"office", "home_office", "office_and_home_office"}
+            and automatic_mixed_day(record)
         )
-
-        def primary_type(value: str) -> str:
-            if value != "office_and_home_office":
-                return value
-            return "office" if office_seconds >= homeoffice_seconds else "home_office"
-
-        day_type = primary_type(day_type)
-        automatic = primary_type(automatic)
+        show_sites = (
+            manual_override in {"office", "office_and_home_office"} if manual_override
+            else day_type in {"office", "office_and_home_office"} or mixed_day
+        )
+        day_type = primary_day_type(day_type, record)
+        automatic = primary_day_type(automatic, record)
         summary = DAY_LABELS.get(day_type, DAY_LABELS["needs_review"])
         automatic_summary = DAY_LABELS.get(automatic, DAY_LABELS["needs_review"])
         description = f"Automatische Tageserkennung: {automatic_summary}."
-        if mixed_day and day_type != "business_trip":
+        if mixed_day:
             description += "\nSTEUERTAGE_MIXED:true"
             description += f"\nSTEUERTAGE_PRIMARY:{day_type}"
         if manual_override:
             description += f" Manuell geändert zu: {summary}."
-        if record.get("reachability_review"):
+        if record.get("reachability_review") and not manual_override:
             description += "\nSTEUERTAGE_REVIEW:reachability"
         site_ids = record.get("office_site_ids", [])
-        if site_ids:
+        if show_sites and site_ids:
             description += "\nSTEUERTAGE_SITES:" + json.dumps(site_ids, ensure_ascii=False, separators=(",", ":"))
         change_history = record.get("change_history", [])
         if change_history:
             description += "\nSTEUERTAGE_HISTORY:" + json.dumps(
                 change_history, ensure_ascii=False, separators=(",", ":")
             )
+        if include_recorded_times and not manual_override:
+            times = {key: record[key] for key in ("office_seconds", "homeoffice_seconds", "office_site_seconds")
+                     if record.get(key)}
+            if times:
+                description += "\nSTEUERTAGE_TIMES:" + json.dumps(times, separators=(",", ":"))
         return CalendarEvent(
             start=day,
             end=day + timedelta(days=1),
@@ -218,7 +228,7 @@ class WorklogCalendar(CoordinatorEntity[WorklogCoordinator], CalendarEntity):
                 day + timedelta(days=1), time.min, tzinfo=start_date.tzinfo
             )
             if local_end > start_date and local_start < end_date:
-                event = self._event_for_day(day, record)
+                event = self._event_for_day(day, record, include_recorded_times=day < today)
                 if event is not None:
                     events.append(event)
         return sorted(events, key=lambda item: item.start)

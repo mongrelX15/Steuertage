@@ -245,7 +245,10 @@ async def _async_setup_panel(hass: HomeAssistant) -> None:
         @websocket_api.async_response
         async def edit_person_settings(_hass, connection, msg):
             """Read or edit an existing entry with native options validation."""
-            from .config_flow import WORK_STATUS_DOMAINS, person_settings, validate_panel_settings, validate_person_settings
+            from .config_flow import (
+                WORK_STATUS_DOMAINS, holiday_region_help, person_settings,
+                validate_panel_settings, validate_person_settings,
+            )
 
             entry = hass.config_entries.async_get_entry(msg["entry_id"])
             if entry is None or entry.domain != DOMAIN:
@@ -263,9 +266,12 @@ async def _async_setup_panel(hass: HomeAssistant) -> None:
                     connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, "Invalid person settings")
                     return
                 hass.config_entries.async_update_entry(entry, options=values)
-            connection.send_result(msg["id"], {
+            result = {
                 "settings": person_settings(entry), "work_status_domains": list(WORK_STATUS_DOMAINS),
-            })
+            }
+            if "settings" not in msg:
+                result["holiday_region_help"] = await hass.async_add_executor_job(holiday_region_help)
+            connection.send_result(msg["id"], result)
 
         @websocket_api.require_admin
         @websocket_api.websocket_command(
@@ -458,8 +464,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     @callback
     def changed(event) -> None:
-        probe = coordinator.computer_reachability
-        if probe and probe.active and event.data["entity_id"] == probe.entity_id:
+        probe = coordinator.computer_probes.get(event.data["entity_id"])
+        if probe and probe.active:
             probe.observe_address(event.data["new_state"])
         hass.async_create_task(coordinator.async_refresh())
 
@@ -469,8 +475,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     tracked = [coordinator.person_entity]
     if coordinator.homeoffice_enabled and coordinator.home_zone_entity:
         tracked.append(coordinator.home_zone_entity)
-    if coordinator.homeoffice_device_entity:
-        tracked.append(coordinator.homeoffice_device_entity)
+    tracked.extend(coordinator.computer_probes)
     if coordinator.homeoffice_signal:
         tracked.append(coordinator.homeoffice_signal)
     if coordinator.legacy_signal_entity:

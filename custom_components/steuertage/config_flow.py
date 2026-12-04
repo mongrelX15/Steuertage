@@ -1,6 +1,9 @@
 """Config flow for Steuertage."""
 from __future__ import annotations
 
+import json
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 import probatio
@@ -33,6 +36,7 @@ from .holiday_dates import supported_countries
 from .logic import (
     HINT_DISMISSED, HOME_OFFICE_METHOD, HOME_OFFICE_SIGNAL, METHODS, WEEKDAYS, WORKDAYS,
     find_person_configuration_conflicts, homeoffice_method, normalize_office_zones,
+    normalize_computer_entities, entity_only_computers,
 )
 
 
@@ -41,6 +45,22 @@ _SETUP_LINKS = {
     "unifi_url": "https://www.home-assistant.io/integrations/unifi/",
     "regions_url": "https://pypi.org/project/holidays/#user-content-available-countries",
 }
+
+
+@lru_cache(maxsize=1)
+def holiday_region_help() -> dict[str, dict[str, str]]:
+    """Read the localized holiday help used by the setup flow."""
+    help_by_language = {}
+    for language in ("de", "en"):
+        path = Path(__file__).with_name("translations") / f"{language}.json"
+        translation = json.loads(path.read_text(encoding="utf-8"))
+        section = translation["config"]["step"]["user"]["sections"]["holidays"]
+        help_by_language[language] = {
+            "label": section["data"]["holiday_subdivision"],
+            "description": section["data_description"]["holiday_subdivision"],
+            "url": _SETUP_LINKS["regions_url"],
+        }
+    return help_by_language
 
 
 WORK_STATUS_DOMAINS = ("binary_sensor", "input_boolean", "switch", "light")
@@ -131,14 +151,17 @@ def _setup_schema(
         )
     )
     _optional_entity_field(fields, CONF_HOME_ZONE, "zone", defaults)
-    device_domain = ["device_tracker", "binary_sensor"] if (
-        defaults.get(CONF_DEVICE_TRACKER) or ""
-    ).startswith("binary_sensor.") else "device_tracker"
-    _optional_entity_field(fields, CONF_DEVICE_TRACKER, device_domain, defaults)
-    _optional_entity_field(fields, HOME_OFFICE_SIGNAL, list(WORK_STATUS_DOMAINS), defaults)
+    computers = normalize_computer_entities(defaults.get(CONF_DEVICE_TRACKER))
+    fields[probatio.Optional(CONF_DEVICE_TRACKER, default=computers)] = selector.EntitySelector(
+        selector.EntitySelectorConfig(domain=["device_tracker", "binary_sensor"], multiple=True)
+    )
+    reachability = defaults.get(CONF_FORCE_ENTITY_REACHABILITY)
+    entity_only = entity_only_computers(reachability, computers)
     fields[probatio.Optional(
-        CONF_FORCE_ENTITY_REACHABILITY, default=bool(defaults.get(CONF_FORCE_ENTITY_REACHABILITY))
+        CONF_FORCE_ENTITY_REACHABILITY,
+        default=reachability is True or (bool(computers) and len(entity_only) == len(computers)),
     )] = selector.BooleanSelector()
+    _optional_entity_field(fields, HOME_OFFICE_SIGNAL, list(WORK_STATUS_DOMAINS), defaults)
     fields = sections["work_calendar"]
     fields[probatio.Required(
         CONF_WORK_CALENDAR_ENABLED,
@@ -262,7 +285,7 @@ def _normalize_base(values: dict[str, Any]) -> dict[str, Any]:
     values[CONF_HOME_OFFICE_ENABLED] = bool(values.get(
         CONF_HOME_OFFICE_ENABLED, values.get(CONF_DEVICE_TRACKER) or values.get(CONF_WORK_SIGNAL)
     ))
-    values[CONF_FORCE_ENTITY_REACHABILITY] = bool(values.get(CONF_FORCE_ENTITY_REACHABILITY))
+    values[CONF_DEVICE_TRACKER] = normalize_computer_entities(values.get(CONF_DEVICE_TRACKER))
     values[CONF_OFFICE_ZONE] = normalize_office_zones(values.get(CONF_OFFICE_ZONE))
     values[CONF_WORK_CALENDAR_ENABLED] = bool(
         values.get(CONF_WORK_CALENDAR_ENABLED, bool(values.get(CONF_WORK_CALENDAR)))
@@ -284,6 +307,9 @@ def _normalize_base(values: dict[str, Any]) -> dict[str, Any]:
         values[CONF_DEVICE_TRACKER] = None
         values[CONF_WORK_SIGNAL] = None
         values[HOME_OFFICE_SIGNAL] = None
+    values[CONF_FORCE_ENTITY_REACHABILITY] = entity_only_computers(
+        values.get(CONF_FORCE_ENTITY_REACHABILITY), values.get(CONF_DEVICE_TRACKER) or []
+    )
     if not values[CONF_WORK_CALENDAR_ENABLED]:
         values[CONF_WORK_CALENDAR] = None
     values[CONF_SHOW_HOLIDAYS] = bool(values.get(CONF_SHOW_HOLIDAYS))
@@ -398,13 +424,14 @@ def validate_panel_settings(updates):
     def entity(domain):
         return vol.Match(r"^" + domain + r"\.[a-z0-9_]+$")
 
+    computer = vol.Any(entity("device_tracker"), entity("binary_sensor"))
     return vol.Schema({
         CONF_OFFICE_ZONE: [entity("zone")],
         CONF_THRESHOLD_HOURS: vol.All(vol.Coerce(float), vol.Range(min=0.5, max=24)),
         CONF_HOME_OFFICE_ENABLED: bool,
         CONF_HOME_ZONE: vol.Any(None, entity("zone")),
-        CONF_DEVICE_TRACKER: vol.Any(None, entity("device_tracker"), entity("binary_sensor")),
-        CONF_FORCE_ENTITY_REACHABILITY: bool,
+        CONF_DEVICE_TRACKER: vol.Any(None, computer, [computer]),
+        CONF_FORCE_ENTITY_REACHABILITY: vol.Any(bool, [computer]),
         HOME_OFFICE_METHOD: vol.In((*METHODS, "legacy")),
         HOME_OFFICE_SIGNAL: vol.Any(None, *(entity(domain) for domain in WORK_STATUS_DOMAINS)),
         WORKDAYS: vol.Any(None, [vol.In(WEEKDAYS)]),
@@ -474,10 +501,22 @@ def backup_restore_options(hass, operations):
 def _submitted_person_setup(values, current=None):
     """Keep the original submission for display and clear omitted sources."""
     submitted = _flatten_setup(values)
+    current = current or {}
+    reachability = submitted.get(CONF_FORCE_ENTITY_REACHABILITY, False)
+    if reachability is False:
+        # Turning off the global switch restores automatic checks. An existing
+        # per-computer mix is edited in the work profile and survives this form.
+        computers = normalize_computer_entities(current.get(CONF_DEVICE_TRACKER))
+        entity_only = entity_only_computers(current.get(CONF_FORCE_ENTITY_REACHABILITY), computers)
+        if len(entity_only) < len(computers):
+            reachability = entity_only_computers(
+                entity_only, normalize_computer_entities(submitted.get(CONF_DEVICE_TRACKER))
+            )
     return {
-        **(current or {}),
+        **current,
         **submitted,
         **{key: submitted.get(key) for key in (CONF_HOME_ZONE, CONF_DEVICE_TRACKER, HOME_OFFICE_SIGNAL)},
+        CONF_FORCE_ENTITY_REACHABILITY: reachability,
     }
 
 

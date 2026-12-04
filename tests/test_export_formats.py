@@ -3,6 +3,8 @@ import csv
 from pathlib import Path
 import subprocess
 
+from test_backups import modules
+
 
 PANEL = Path(__file__).parents[1] / "custom_components/steuertage/www/steuertage_panel.js"
 
@@ -73,3 +75,62 @@ assert.match(panel._exportCsv(singleSite), /Arbeitsstättenübersicht/);
     assert ["Bitte prüfen", "1"] in rows
     assert ["Erkennung läuft", "1"] in rows
     assert sum(row[:1] == ["Hinweis"] for row in rows) == 4
+
+
+def test_manual_vacation_and_restored_mixed_day_across_reports(modules, monkeypatch):
+    from datetime import date
+    import json
+
+    from test_calendar import _calendar
+
+    event_for_day = _calendar(monkeypatch).WorklogCalendar._event_for_day
+    record = {
+        "automatic_day_type": "office", "mixed_day": True,
+        "office_seconds": 7200, "homeoffice_seconds": 5400, "office_site_ids": ["one"],
+    }
+    events = []
+    for day_type, manual in (("vacation", "vacation"), ("office", None)):
+        event = event_for_day(date(2026, 11, 26), {**record, "day_type": day_type, "manual_override": manual})
+        events.append({"start": event.start.isoformat(), "summary": event.summary, "description": event.description})
+    script = r"""
+const fs = require("node:fs");
+const vm = require("node:vm");
+const assert = require("node:assert/strict");
+const [panelPath, events] = process.argv.slice(1);
+const source = fs.readFileSync(panelPath, "utf8");
+const ctx = { measureText: (s) => ({ width: s.length * 5 }) };
+let download;
+class TestURL extends URL {
+  static createObjectURL(blob) { download = blob; return "blob:test"; }
+}
+const Panel = vm.runInNewContext(source.replace("import.meta.url", JSON.stringify("https://example.test/steuertage_panel.js")) +
+  "\nSteuertagePanel;", {
+  URL: TestURL, Blob, setTimeout() {}, HTMLElement: class {}, customElements: { get() {}, define() {} },
+  document: { createElement: () => ({ getContext: () => ctx, click() {} }) },
+});
+const panel = Object.create(Panel.prototype);
+panel._calendarEntity = () => ({ attributes: {
+  worklog_homeoffice_enabled: true,
+  worklog_office_sites: [{ id: "one", number: 1, name: "Teststandort", active: true }],
+}, entity_id: "calendar.test" });
+panel._exportFrom = "2026-11-01";
+panel._exportTo = "2026-11-30";
+panel._exportLogo = async () => null;
+panel._panel = { config: { version: "fixture" } };
+(async () => {
+  for (const [index, event] of JSON.parse(events).entries()) {
+    panel._events = panel._exportEvents = [event];
+    assert.equal(panel._monthStats("2026-11").mixed, index);
+    assert.equal(panel._monthStats("2026").mixed, index);
+    assert.equal(panel._exportRows()[0].mixed, Boolean(index));
+    assert.equal(panel._exportRows()[0].officeSiteIds.length, index);
+    for (const format of ["csv", "html", "pdf", "txt"]) {
+      await panel._downloadExport(format);
+      const content = await download.text();
+      if (!index) assert.match(content, /Urlaub/);
+      assert.equal(/\bMischtag\b/.test(content), Boolean(index), format);
+    }
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+    subprocess.run(["node", "-e", script, str(PANEL), json.dumps(events)], check=True)

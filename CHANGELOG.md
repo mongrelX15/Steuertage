@@ -1,5 +1,30 @@
 # Änderungsprotokoll
 
+## 1.1.0-beta.3
+
+Die dritte Beta von Steuertage 1.1.0 erweitert die automatische Erkennung und überarbeitet das Arbeitsprofil und die Personenbearbeitung.
+
+### Neue Funktionen
+
+- Pro Person lassen sich mehrere Arbeitsrechner oder Netzwerkverbindungen erfassen. Jede Entität hat eine eigene Prüfmethode. Automatisch bevorzugt die aktive IP-Prüfung. Alternativ lässt sich ausschließlich der Entitätszustand verwenden. Eine erreichbare Entität genügt. Überlappende Zeiten werden einmal gezählt.
+- Die Erkennungsverläufe zeigen die verwendeten Signale und die Erreichbarkeit einzelner Rechner. Sie unterscheiden bestätigte Inaktivität von fehlenden Beobachtungsdaten. Der Verlauf lässt sich zwischen „Automatisch“ und „Ganzer Tag“ umschalten.
+- Die heutige Erfassung zeigt die angerechnete Zeit an der Arbeitsstätte und im Homeoffice, den Fortschritt bis zur persönlichen Mindestdauer und Aufenthaltszeiten je Arbeitsstätte. Die laufende Erkennung des zweiten Arbeitsorts bleibt bei einem bereits erfassten Tag sichtbar.
+
+### Verbesserungen
+
+- Arbeitsprofile lassen sich einzeln auf- und zuklappen. Farbige Statusanzeigen und ausführliche Meldungen machen fehlende Tracker, ungültige Zuordnungen und vorübergehend fehlende Signale kenntlich. Die Erkennungsdetails zeigen die zur gewählten Methode passenden Informationen.
+- Die Personenbearbeitung bündelt Entität und Prüfmethode pro Arbeitsrechner und zeigt die Anzahl gewählter Entitäten. Die Erkennungsmethode öffnet kompakt im Dialog. Ein erforderlicher Arbeitsstatus wird entsprechend beschriftet. Abbruch und Speicherfehler werden direkt im Dialog behandelt.
+- Manuell festgelegte Tagesarten haben Vorrang in Kalender, Statistik und Export. Automatisch erfasste Zeiten, Mischtage und Standortzuordnungen bleiben gespeichert und werden beim Zurückstellen auf „Automatisch“ wieder verwendet.
+- Die Kalenderlegende, die Standortkennzeichnungen und der mobile Kalender sind übersichtlicher. Zeitangaben erscheinen ohne Sekunden und Hinweise auf unbekannte Erkennungszustände sind konkreter.
+
+### Kompatibilität und Lizenz
+
+Vorhandene Einzelrechner-Konfigurationen und ältere unterstützte Sicherungen werden weiterhin berücksichtigt. Die Lizenzhinweise und der Copyright-Vermerk wurden ergänzt. Es gilt weiterhin die GNU General Public License Version 3.
+
+### Beta testen
+
+Dies ist eine Vorabversion. Rückmeldungen zu mehreren Arbeitsrechnern, Prüfmethoden, Erkennungsverläufen und zur Personenbearbeitung sind besonders willkommen. Fehler und Verbesserungsvorschläge kannst du über die [GitHub-Issues](https://github.com/mongrelX15/Steuertage/issues) melden. Danke fürs Testen!
+
 ## 1.1.0-beta.2
 
 Die zweite Beta von Steuertage 1.1.0 erweitert die automatische Homeoffice-Erkennung und verbessert Kalender, Konfiguration und Sicherungen.

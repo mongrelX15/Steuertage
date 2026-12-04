@@ -131,6 +131,7 @@ class ComputerReachability:
         self._last_address: str | None = None
         self.result: bool | None = None
         self.last_success: datetime | None = None
+        self.last_check: datetime | None = None
         self.address_reported = False
         self.verified_address: str | None = None
         self._observed_at: float | None = None
@@ -165,7 +166,7 @@ class ComputerReachability:
                     self.verified_address = None
             self._last_address = address
             self.result = None
-            self.last_success = None
+            self.last_success = self.last_check = None
             self.issue = None
             self._checked_at = None
             self._failed_checks = 0
@@ -210,6 +211,7 @@ class ComputerReachability:
                 continue
             if self._checked_at != checked:
                 self._checked_at = checked
+                self.last_check = completed
                 self.result = result
                 if result is True:
                     self.verified_address = address

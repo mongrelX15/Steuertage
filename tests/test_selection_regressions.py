@@ -167,3 +167,58 @@ assert.match(source, /this\._desktopMultiSelectLabel\(\) \+ "<\/button>"/);
 assert.match(source, /this\._mobileMultiSelectLabel\(selectedDateCount\) \+ "<\/button>"/);
 """
     subprocess.run(["node", "-e", script, str(panel)], check=True)
+
+
+def test_localized_reachability_duration_markup():
+    panel = COMPONENT / "www" / "steuertage_panel.js"
+    script = r"""
+const fs = require("node:fs");
+const vm = require("node:vm");
+const assert = require("node:assert/strict");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const moduleUrl = "https://example.test/steuertage_frontend/0123456789abcdef/steuertage_panel.js";
+const Panel = vm.runInNewContext(source.replace("import.meta.url", JSON.stringify(moduleUrl)) + "\nSteuertagePanel;", {
+  URL, HTMLElement: class {}, customElements: { get() {}, define() {} },
+}, { filename: process.argv[1] });
+const panel = Object.create(Panel.prototype);
+panel._hass = { locale: { language: "de-DE" }, states: {}, config: { time_zone: "UTC" } };
+const diagnostic = {
+  status: "reachable", method: "icmp", since: "2026-12-01T10:00:00Z",
+  last_success: "2026-12-01T10:40:00Z",
+};
+const calendar = { attributes: { worklog_computer_reachability: diagnostic } };
+const render = () => panel._computerReachabilityMarkup(calendar);
+assert.doesNotMatch(render(), /reachability-timer/);
+
+for (const [seconds, german, english] of [
+  [null, "–", "–"],
+  [0, "&lt; 1 Min.", "&lt; 1 min"],
+  [59, "&lt; 1 Min.", "&lt; 1 min"],
+  [60, "1 Min.", "1 min"],
+  [2759, "45 Min.", "45 min"],
+  [3599, "59 Min.", "59 min"],
+  [3600, "1 Std.", "1 h"],
+  [8100, "2 Std. 15 Min.", "2 h 15 min"],
+  [86399, "23 Std. 59 Min.", "23 h 59 min"],
+  [86400, "1 Tag", "1 day"],
+  [86460, "1 Tag 1 Min.", "1 day 1 min"],
+  [97200, "1 Tag 3 Std.", "1 day 3 h"],
+  [172800, "2 Tage", "2 days"],
+  [189300, "2 Tage 4 Std. 35 Min.", "2 days 4 h 35 min"],
+  [604800, "7 Tage", "7 days"],
+]) {
+  diagnostic.duration_seconds = seconds;
+  for (const [language, expected] of [["de-DE", german], ["en-GB", english]]) {
+    panel._hass.locale.language = language;
+    assert.equal(render().match(/reachability-timer'><span>.*?<\/span><strong>(.*?)<\/strong>/)?.[1],
+      expected, language + " / " + seconds);
+  }
+}
+panel._hass.locale.language = "de-DE";
+diagnostic.duration_seconds = 2458;
+diagnostic.duration_paused = true;
+assert.match(render(), /Zuletzt bestätigte Dauer<\/span><strong>40 Min\.<\/strong>/);
+assert.match(render(), /Erreichbar seit · .*10:00/);
+assert.match(render(), /Letzte erfolgreiche Prüfung · .*10:40/);
+"""
+    subprocess.run(["node", "-e", script, str(panel)], check=True)

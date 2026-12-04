@@ -138,7 +138,8 @@ def _calendar_changed(current: dict, previous: dict) -> bool:
         office = record.get("office_seconds", 0)
         home = record.get("homeoffice_seconds", 0)
         mixed_type = "office_and_home_office" in (record.get("day_type"), record.get("automatic_day_type"))
-        return (*(record.get(key) for key in fields), office > 0 and home > 0, mixed_type and office >= home)
+        return (*(record.get(key) for key in fields), office, home, record.get("office_site_seconds") or {},
+                mixed_type and office >= home)
 
     before, after = previous["history"], current["history"]
     return before.keys() != after.keys() or any(
