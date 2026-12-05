@@ -8,7 +8,7 @@
 
 **[Steuertage-Webseite besuchen](https://mongrelx15.github.io/Steuertage/)**
 
-![Arbeitsprofil im hellen Design](docs/images/arbeitsprofil-hell.png)
+![Steuertage-Kalender mit Monats- und Jahresübersicht](docs/images/Steuertage-Kalender%20im%20Dezember%202026.png)
 
 > Steuertage unterstützt die Erfassung von Arbeitstagen. Für die Richtigkeit und Vollständigkeit der Steuererklärung bist du selbst verantwortlich. Alle Angaben ohne Gewähr.
 
@@ -44,6 +44,8 @@ Der Einrichtungsassistent legt für jede Person ein eigenes Profil an. Danach k�
 | Arbeitskalender | Optionaler Home-Assistant-Kalender. Ist er ausgewählt, zählt die Anwesenheit an einer Arbeitsstätte während eines laufenden Arbeitstermins. Ganztägige und zeitgebundene Termine werden berücksichtigt. |
 | Gesetzliche Feiertage | Wähle Land und gegebenenfalls Region für die Feiertagsmarkierungen im Kalender. |
 
+![Individuelle Einstellungen im Arbeitsprofil von Gustav](docs/images/Steuertage%20Arbeitsprofil%20Gustav.png)
+
 ### Homeoffice erkennen
 
 Aktiviere die optionale Homeoffice-Erfassung und wähle deine Home-Zone. Die Person muss sich für die automatische Erfassung dort aufhalten und die Mindestdauer mit dem gewählten Signal erreichen.
@@ -64,7 +66,11 @@ Im Kalender siehst du den Tagesstatus, die Monats- und Jahresstatistik, gesetzli
 
 Im Kalender kannst du Arbeitsstandorte direkt per Klick zu- und abwählen. Bei mehreren markierten Tagen ergänzt ein Klick einen aktiven Standort auf den Tagen, an denen er fehlt. Ist er auf allen markierten Tagen zugeordnet, entfernt ein Klick diese Zuordnung. Ein Bürotag ohne Standort erscheint als „Nicht zugeordnet“.
 
+### Daten & Export
+
 Im Bereich **Daten & Export** kannst du Steuerjahre oder eigene Zeiträume auswählen und als CSV, TXT, HTML oder PDF herunterladen. Monatsübersicht, Tagesliste und Änderungsverlauf lassen sich aufklappen. Die Exportdateien enthalten nur Tage, die Steuertage erfasst hat. Manuell als „Kein Arbeitstag“ markierte Tage werden nicht als Arbeitstage gezählt oder exportiert.
+
+![Daten & Export im dunklen Design mit Zeitraumwahl und Exportformaten](docs/images/Auswertung%20fu%CC%88r%20Gustav%20%E2%80%93%20Unvera%CC%88nderte%20Benutzeroberfla%CC%88che.png)
 
 Die Standortübersicht zählt jeden Bürotag genau einmal. Tage mit mehreren Standorten erscheinen als Kombination, etwa „Bonn + Koblenz“. Der CSV-Tagesexport enthält alle besuchten Standorte in derselben Tageszeile. Historische Standorte erscheinen in der Auswertung, wenn sie im gewählten Zeitraum zugeordnet sind.
 
