@@ -254,6 +254,7 @@ window.SteuertageSite = { label: german => german, motion: matchMedia('(prefers-
   for (const number of [1, 2, 3]) {
     icons['count' + number] = '<text y="13" text-anchor="middle" fill="#ffc400" stroke="none" font-size="35" font-weight="800">' + number + '</text>';
   }
+  const pointOnCurve = (start, control, end) => (start + 2 * control + end) / 4;
   const mix = (a, b, t) => a + (b - a) * t;
   const smooth = t => t * t * (3 - 2 * t);
   const clamp = t => Math.max(0, Math.min(1, t));
@@ -280,12 +281,15 @@ window.SteuertageSite = { label: german => german, motion: matchMedia('(prefers-
             <rect x="7" y="106" width="240" height="137" rx="33"/>
             <path d="M58 142H42Q3 142 3 107V96Q3 58 45 58h164q43 0 43 38v11q0 34-40 35h-18"/>
           </g>
-          <circle cx="127" cy="137" r="58" fill="#ffc400"/>
+          <circle class="mascot-disc" cx="127" cy="137" r="58" fill="#ffc400"/>
           <g data-face fill="none" stroke="#19181a" stroke-linecap="round" stroke-linejoin="round"><path/><path/><path/></g>
           <g data-status transform="translate(198 200)" fill="none" stroke="#ffb400" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"></g>
         </g>
         <g class="mascot-zzz"><text x="116" y="123" style="--delay:0s">Z</text><text x="122" y="123" style="--delay:1.3s">Z</text><text x="128" y="123" style="--delay:2.6s">Z</text></g>
       </svg>`;
+      this.gazeX = 0;
+      this.gazeY = 0;
+      this.disc = host.querySelector('.mascot-disc');
       this.face = host.querySelector('[data-face]');
       this.paths = [...this.face.children];
       this.status = host.querySelector('[data-status]');
@@ -312,13 +316,10 @@ window.SteuertageSite = { label: german => german, motion: matchMedia('(prefers-
         const centerY = bounds.top + bounds.height / 2;
         const x = (event.clientX - centerX) / Math.max(centerX, innerWidth - centerX, 1);
         const y = (event.clientY - centerY) / Math.max(centerY, innerHeight - centerY, 1);
-        this.look = [mix(-4, 4, clamp((x + 1) / 2)), mix(-3, 3, clamp((y + 1) / 2))];
-        this.draw();
+        this.setGaze(clamp((x + 1) / 2) * 2 - 1, clamp((y + 1) / 2) * 2 - 1);
       });
       document.documentElement.addEventListener('pointerleave', () => {
-        if (!this.look) return;
-        this.look = null;
-        this.draw();
+        this.setGaze();
       });
     }
 
@@ -329,6 +330,7 @@ window.SteuertageSite = { label: german => german, motion: matchMedia('(prefers-
       this.host.dispatchEvent(new CustomEvent('berta-visibility', { detail: !this.paused }));
       clearTimeout(this.idleTimer);
       if (this.paused) {
+        this.setGaze();
         if (this.transition) {
           if (this.motion.matches) this.finish();
           else {
@@ -412,13 +414,82 @@ window.SteuertageSite = { label: german => german, motion: matchMedia('(prefers-
       this.scheduleIdle();
     }
 
+    setGaze(x = 0, y = 0) {
+      cancelAnimationFrame(this.gazeFrame);
+      const fromX = this.gazeX;
+      const fromY = this.gazeY;
+      if (this.paused || (x === fromX && y === fromY)) {
+        this.gazeX = x;
+        this.gazeY = y;
+        this.draw();
+        return;
+      }
+
+      const duration = x === 0 && y === 0 ? 260 : 180;
+      const start = performance.now();
+      const step = now => {
+        const progress = clamp((now - start) / duration);
+        const eased = 1 - (1 - progress) ** 3;
+        this.gazeX = mix(fromX, x, eased);
+        this.gazeY = mix(fromY, y, eased);
+        this.draw();
+        if (progress < 1) this.gazeFrame = requestAnimationFrame(step);
+      };
+      this.gazeFrame = requestAnimationFrame(step);
+    }
+
     draw() {
-      this.face.setAttribute('transform', 'rotate(' + this.angle + ' 127 137)');
+      const x = this.gazeX;
+      const y = this.gazeY;
+      const yaw = x * 42 * Math.PI / 180;
+      const pitch = y * 28 * Math.PI / 180;
+      const cosYaw = Math.cos(yaw);
+      const sinYaw = Math.sin(yaw);
+      const cosPitch = Math.cos(pitch);
+      const sinPitch = Math.sin(pitch);
+      const shiftX = x * 2.6;
+      const shiftY = y * 1.8;
+      this.disc.setAttribute('transform', `translate(${shiftX} ${shiftY})`);
+      this.face.setAttribute('transform', `rotate(${this.angle} 127 137)`);
+
+      // Lift each point of the original Bézier onto the same sphere before rotating it.
+      const rotatePoint = (px, py) => {
+        const u = px - 127;
+        const v = py - 137;
+        const depth = Math.sqrt(Math.max(0, 58 ** 2 - u ** 2 - v ** 2));
+        const turnedDepth = depth * cosYaw - u * sinYaw;
+        return [127 + u * cosYaw + depth * sinYaw + shiftX,
+          137 + v * cosPitch + turnedDepth * sinPitch + shiftY,
+          turnedDepth * cosPitch - v * sinPitch];
+      };
+
       this.paths.forEach((path, index) => {
-        const [sx,sy,cx,cy,ex,ey] = this.coords[index].map((value, dimension) =>
-          value + (index < 2 && this.look ? this.look[dimension % 2] : 0));
-        path.setAttribute('d', `M${sx} ${sy}Q${cx} ${cy} ${ex} ${ey}`);
-        path.setAttribute('stroke-width', this.widths[index]);
+        const [sx,sy,cx,cy,ex,ey] = this.coords[index];
+        let width = this.widths[index];
+        let d = `M${sx} ${sy}Q${cx} ${cy} ${ex} ${ey}`;
+        if (x || y) {
+          const point = t => {
+            const i = 1 - t;
+            return rotatePoint(i * i * sx + 2 * i * t * cx + t * t * ex,
+              i * i * sy + 2 * i * t * cy + t * t * ey);
+          };
+          let [leftX, leftY] = point(0);
+          d = `M${leftX} ${leftY}`;
+          // Four short quadratic segments capture curvature through the turn.
+          for (let segment = 0; segment < 4; segment++) {
+            const [mx, my] = point((segment + .5) / 4);
+            const [rightX, rightY] = point((segment + 1) / 4);
+            d += `Q${2 * mx - (leftX + rightX) / 2} ${2 * my - (leftY + rightY) / 2} ${rightX} ${rightY}`;
+            leftX = rightX;
+            leftY = rightY;
+          }
+          // Modulate stroke thickness by the change in depth of the surface normal.
+          const neutralDepth = Math.sqrt(58 ** 2 - (pointOnCurve(sx, cx, ex) - 127) ** 2
+            - (pointOnCurve(sy, cy, ey) - 137) ** 2);
+          width *= Math.max(.28, Math.min(1.12, point(.5)[2] / neutralDepth));
+        }
+        path.setAttribute('d', d);
+        path.setAttribute('stroke-width', width);
       });
     }
 
@@ -457,7 +528,7 @@ window.SteuertageSite = { label: german => german, motion: matchMedia('(prefers-
       this.symbol(status);
       if (this.target === mood) return;
       cancelAnimationFrame(this.frame);
-      this.look = null;
+      if (mood === 'clock' || mood === 'tired' || mood === 'sleep') this.setGaze();
       const from = this.coords;
       const widths = this.widths;
       const initial = this.angle;
