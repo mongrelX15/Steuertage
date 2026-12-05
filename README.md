@@ -72,7 +72,7 @@ Im Bereich **Daten & Export** kannst du Steuerjahre oder eigene Zeiträume ausw�
 
 ![Daten & Export im dunklen Design mit Zeitraumwahl und Exportformaten](docs/images/Auswertung%20fu%CC%88r%20Gustav%20%E2%80%93%20Unvera%CC%88nderte%20Benutzeroberfla%CC%88che.png)
 
-Die Standortübersicht zählt jeden Bürotag genau einmal. Tage mit mehreren Standorten erscheinen als Kombination, etwa „Bonn + Koblenz“. Der CSV-Tagesexport enthält alle besuchten Standorte in derselben Tageszeile. Historische Standorte erscheinen in der Auswertung, wenn sie im gewählten Zeitraum zugeordnet sind.
+Die Standortübersicht zählt jeden Bürotag genau einmal. Tage mit mehreren Standorten erscheinen als Kombination, etwa „Bonn + Berlin“. Der CSV-Tagesexport enthält alle besuchten Standorte in derselben Tageszeile. Historische Standorte erscheinen in der Auswertung, wenn sie im gewählten Zeitraum zugeordnet sind.
 
 Unter **Historische Arbeitsstandorte** können Home-Assistant-Administratoren entfernte Standorte der ausgewählten Person über alle Steuerjahre einsehen und löschen. Steuertage sichert den Verlauf vor dem Löschen und entfernt nur die Standortzuordnungen. Tagestypen und andere Standorte bleiben erhalten.
 
