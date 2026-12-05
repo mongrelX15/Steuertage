@@ -1,0 +1,576 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Steuertage · Im Aufbau</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f7f8fa;
+  --surface: #fff;
+  --raised: #edf0f4;
+  --ink: #171d29;
+  --muted: #4a5566;
+  --line: #d3dae4;
+  --link: #135c87;
+  --stage: #171e2b;
+  --gold: #ffc400;
+  --shadow: 0 20px 60px #13223814;
+  --measure: 72rem;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) { color-scheme: dark; --bg: #10141d; --surface: #1a202c; --raised: #141b27; --ink: #f5f7fb; --muted: #bcc7d7; --line: #354156; --link: #8fd6ff; --shadow: 0 20px 60px #0005; }
+}
+:root[data-theme="dark"] { color-scheme: dark; --bg: #10141d; --surface: #1a202c; --raised: #141b27; --ink: #f5f7fb; --muted: #bcc7d7; --line: #354156; --link: #8fd6ff; --shadow: 0 20px 60px #0005; }
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 7rem; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.65 system-ui, sans-serif; }
+a { color: var(--link); text-underline-offset: .22em; }
+button { font: inherit; }
+:focus-visible { outline: 3px solid var(--link); outline-offset: 4px; }
+[hidden] { display: none !important; }
+img { display: block; max-width: 100%; height: auto; }
+h1, h2, h3, p { margin: 0; }
+h1, h2, h3 { line-height: 1.13; letter-spacing: -.038em; text-wrap: balance; }
+h1 { font-size: clamp(2.65rem, 6vw, 5.5rem); }
+h2 { font-size: clamp(1.8rem, 4vw, 3.15rem); }
+h3 { font-size: 1.35rem; }
+p { color: var(--muted); margin-top: .9rem; }
+.wrap { width: min(var(--measure), calc(100% - 3rem)); margin-inline: auto; }
+main section.wrap { padding-block: clamp(3rem, 7vw, 6rem); }
+.top { position: sticky; inset: 0 0 auto; z-index: 3; background: color-mix(in srgb, var(--bg) 91%, transparent); border-bottom: 1px solid var(--line); backdrop-filter: blur(14px); }
+.nav, .footer { display: flex; justify-content: space-between; align-items: center; gap: 1.25rem; }
+.nav { min-height: 4.5rem; }
+.nav a, .footer a { color: var(--ink); text-decoration: none; }
+.nav a:hover, .footer a:hover { color: var(--link); }
+.brand { display: inline-flex; gap: .55rem; align-items: center; white-space: nowrap; font-size: 1.2rem; font-weight: 800; letter-spacing: -.04em; }
+.navlinks, .controls, .actions, .footer div { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
+.navlinks { gap: clamp(.85rem, 2.4vw, 2rem); font-size: .92rem; }
+.navlinks [aria-current] { text-decoration: underline; text-decoration-color: var(--gold); text-decoration-thickness: .16em; }
+.controls { flex-wrap: nowrap; }
+button, .button { border: 1px solid var(--line); border-radius: .75rem; background: var(--surface); color: var(--ink); font-weight: 650; cursor: pointer; min-height: 44px; padding: .6rem 1rem; text-decoration: none; }
+button:hover, .button:hover { border-color: var(--link); }
+button:disabled, button[aria-disabled="true"] { cursor: default; }
+button:disabled { opacity: .58; }
+.controls button { padding: .45rem .7rem; }
+.primary { color: #201900; background: var(--gold); border-color: #e8ad00; }
+.primary:hover { background: #ffd64c; color: #201900; border-color: #956f00; }
+.actions { margin-top: 1.5rem; }
+.hero { background: radial-gradient(ellipse at 75% 22%, #ffd25522, transparent 56%), var(--bg); border-bottom: 1px solid var(--line); }
+.hero-grid { display: grid; grid-template-columns: 1.12fr .88fr; gap: clamp(1.8rem, 6vw, 6rem); align-items: center; padding-block: clamp(2.5rem, 8vw, 7rem); }
+.hero-copy p { font-size: 1.13rem; max-width: 36rem; }
+.hero-copy .eyebrow { margin: 0 0 1.2rem; font-weight: 700; font-size: .92rem; color: var(--link); }
+.hero-stage { position: relative; display: grid; justify-items: center; padding: clamp(1.5rem, 3.5vw, 3.2rem) 1rem 1.15rem; overflow: hidden; min-width: 0; border-radius: 2rem; background: radial-gradient(ellipse at 50% 45%, #6c592d 0%, #2c2d2c 46%, var(--stage) 78%); border: 1px solid #6b6251; box-shadow: var(--shadow); }
+.mascot-button { display: block; width: min(100%, 20rem); padding: 0; background: transparent; border: 0; }
+.mascot-button:focus-visible { outline-color: #ffce32; }
+.mascot-svg { display: block; width: 100%; height: auto; overflow: visible; }
+.mascot-zzz { opacity: 0; transition: opacity .32s ease; pointer-events: none; }
+.is-sleeping .mascot-zzz { opacity: 1; }
+.mascot-zzz text { opacity: 0; transform-box: fill-box; transform-origin: center; fill: #fff; paint-order: stroke; stroke: #2228; stroke-width: 1.7px; font-size: 25px; font-weight: 800; }
+.has-sleep-effects .mascot-zzz text { animation: rise 3.9s linear var(--delay) infinite both paused; }
+.is-sleeping:not(.is-paused) .mascot-zzz text { animation-play-state: running; }
+.mascot-body { transform-origin: 50% 64%; }
+.is-sleeping .mascot-body { animation: breathe 3.9s ease-in-out infinite; }
+.is-paused .mascot-body { animation-play-state: paused; }
+@keyframes rise {
+  0% { opacity: 0; transform: translate(0, 0) scale(.5); }
+  21% { opacity: 1; }
+  72% { opacity: .92; }
+  100% { opacity: 0; transform: translate(3px, -100px) scale(1.34); }
+}
+@keyframes breathe { 50% { transform: scale(1.014); } }
+.speech { min-height: 4.7rem; display: grid; place-items: center; max-width: 24rem; width: 100%; padding: .65rem .8rem; border: 1px solid #ffffff36; background: #10151dc7; color: #fff; border-radius: .85rem; text-align: center; font-weight: 650; }
+.is-typing::after { display: inline-block; content: ''; block-size: .9em; inline-size: 1px; margin-inline-start: .2em; background: var(--gold); }
+.cards, .screens { margin-top: 1.85rem; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+.card, figure { background: var(--surface); border: 1px solid var(--line); border-radius: 1.15rem; box-shadow: var(--shadow); }
+.card { padding: clamp(1.1rem, 3vw, 1.75rem); }
+.band { background: var(--raised); border-block: 1px solid var(--line); }
+.screens { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+figure { margin: 0; padding: .65rem; }
+figure img { width: 100%; border-radius: .7rem; }
+figcaption { padding: .75rem .4rem .3rem; color: var(--muted); }
+.timeline { list-style: none; padding: 0; margin: 2rem 0 0; max-width: 58rem; }
+.timeline li { display: grid; grid-template-columns: 4rem 1fr; gap: 1.1rem; position: relative; margin-bottom: .85rem; }
+.timeline li::before { content: ''; position: absolute; inset: 1.65rem auto -1rem 3.68rem; border-left: 1px solid var(--line); }
+.timeline li:last-child::before { display: none; }
+.version { padding-top: 1.2rem; font-weight: 800; position: relative; }
+.version::after { content: ''; position: absolute; right: 0; top: 1.55rem; width: .56rem; height: .56rem; border-radius: 50%; background: var(--gold); border: 1px solid #916b00; }
+.status { display: inline-block; font-size: .9rem; color: var(--link); margin-bottom: .5rem; font-weight: 700; }
+details { padding: .9rem 0; border-bottom: 1px solid var(--line); }
+summary { cursor: pointer; font-weight: 700; }
+#faq h2 { margin-bottom: 1rem; }
+.footer { min-height: 7rem; padding-block: 1.25rem; border-top: 1px solid var(--line); }
+.footer div { gap: .7rem 1.3rem; }
+.article, .advisor { max-width: 58rem; padding-block: clamp(2rem, 6vw, 5rem); }
+.article h1, .advisor h1 { font-size: clamp(2.4rem, 5.5vw, 4.3rem); }
+.install-steps > li { padding: 1rem 0; }
+.install-steps h2, .docs h2 { font-size: clamp(1.35rem, 3vw, 2rem); }
+.toc { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem 1.1rem; padding: 1.1rem; margin-block: 1.5rem; background: var(--raised); border-radius: 1rem; }
+.docs section { padding-block: 1.15rem; border-bottom: 1px solid var(--line); }
+.advisor-head { display: grid; grid-template-columns: minmax(5rem, 10rem) 1fr; gap: clamp(.75rem, 4vw, 2rem); align-items: center; margin-bottom: 1.5rem; }
+.advisor-head .mascot-button { padding: .7rem; background: var(--stage); border-radius: 1.15rem; }
+.question h2 { font-size: clamp(1.38rem, 4vw, 2.1rem); }
+.choices { display: grid; gap: .55rem; margin: 1.2rem 0 0; }
+.choices button { text-align: start; font-weight: 600; }
+.choices button[aria-pressed="true"] { border-color: #ae7f00; box-shadow: inset 0 0 0 1px #ae7f00; background: color-mix(in srgb, var(--surface) 78%, #ffbf00); }
+.feedback { min-height: 1.65em; }
+.answer-notes { padding-inline-start: 1.25rem; }
+.answer-notes li { margin-bottom: .65rem; }
+.copy-text { display: block; width: 100%; min-height: 8rem; margin-top: 1rem; font: inherit; }
+.skip, .sr-only { position: absolute; overflow: hidden; clip-path: inset(50%); width: 1px; height: 1px; }
+.skip:focus { z-index: 5; top: .5rem; left: .5rem; clip-path: none; width: auto; height: auto; padding: .5rem; background: var(--surface); }
+@media (max-width: 850px) {
+  .nav { flex-wrap: wrap; gap: .4rem 1rem; padding-block: .45rem; }
+  .navlinks { order: 2; flex-basis: 100%; padding-bottom: .35rem; }
+  .hero-grid { gap: 1.5rem; }
+}
+@media (max-width: 640px) {
+  .wrap { width: calc(100% - 2rem); }
+  .top { position: relative; }
+  html { scroll-padding-top: 1rem; }
+  .hero-grid, .cards, .screens, .toc { grid-template-columns: 1fr; }
+  .hero-stage .mascot-button { max-width: 14rem; }
+  .footer { flex-wrap: wrap; }
+  .advisor-head { grid-template-columns: minmax(4.4rem, 6rem) 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
+  .mascot-zzz text { animation: none !important; }
+}
+.choices input {
+  max-width: 13rem;
+  min-height: 44px;
+  padding: .5rem;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: .6rem;
+  font: inherit;
+}
+.choices form button { justify-self: start; }
+.theme-glyph {
+  display: block;
+  width: 1.05rem;
+  height: 1.05rem;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  background: linear-gradient(90deg, currentColor 50%, transparent 50%);
+}
+
+body {
+  min-height: 100svh; display: flex; flex-direction: column;
+  background: radial-gradient(ellipse at 50% 35%, #ffd35a26, transparent 53%), var(--bg);
+}
+main {
+  flex: 1; display: grid; align-content: center; justify-items: center;
+  text-align: center; padding: 2rem 1rem 1rem;
+}
+.wordmark { color: var(--ink); font-size: 1.15rem; font-weight: 780; letter-spacing: -.025em; }
+.berta-stage {
+  margin: 1.15rem 0 .45rem; width: min(100%, 20rem); padding: 2rem 2.4rem 0;
+
+}
+.berta-stage .mascot-button { margin: 0 auto; }
+h1 { max-width: 46rem; font-size: clamp(2.15rem, 6vw, 4.65rem); }
+.intro { max-width: 27rem; margin-top: .75rem; }
+.quote {
+  display: grid; place-items: center; width: min(100%, 24rem); min-height: 3.2rem;
+  margin: 0 0 1.25rem; padding: .3rem .6rem;
+  color: #795300; font-weight: 750;
+}
+.quote .is-typing::after { background: currentColor; }
+@media (prefers-color-scheme: dark) {
+  .quote { color: #ffc400; }
+}
+footer { width: min(calc(100% - 2rem), 32rem); margin: 0 auto; text-align: center; }
+details { border-bottom: 0; border-top: 1px solid var(--line); font-size: .9rem; }
+details p { margin: .55rem 0; }
+@media (max-width: 520px) {
+  main { padding-top: 1.5rem; }
+  .berta-stage { width: min(77vw, 16rem); padding: 1.7rem 2rem 0; margin-block: 1rem .45rem; }
+}
+</style>
+</head>
+<body>
+<main>
+  <div class="wordmark">Steuertage</div>
+  <div class="berta-stage">
+    <button id="mascot" class="mascot-button" aria-label="Berta begrüßen" type="button"></button>
+  </div>
+  <div class="quote"><span><span id="greeting" aria-hidden="true">Hinter dieser Seite sind gerade alle fleißig.</span><span id="greeting-accessible" class="sr-only"></span></span></div>
+  <h1>Diese Seite ist im Aufbau.</h1>
+  <p class="intro">Hier entsteht die Webseite für Steuertage.</p>
+</main>
+<footer>
+  <details>
+    <summary>Datenschutz bei GitHub Pages</summary>
+    <p>Für die geplante Veröffentlichung dient GitHub Pages als Hosting-Anbieter. Bei einem Aufruf der dort bereitgestellten Seite protokolliert und speichert GitHub die IP-Adresse zu Sicherheitszwecken.</p>
+    <a href="https://docs.github.com/de/site-policy/privacy-policies/github-general-privacy-statement">Datenschutzerklärung von GitHub</a>
+  </details>
+
+  <details>
+    <summary>Impressum</summary>
+    <p>Anbieter der Steuertage-Website</p>
+    <address style="font-style: normal">
+Marcel Schulze<br>
+c/o NORDINITY #58004<br>
+Norderkamp 1<br>
+24803 Erfde<br>
+<span data-en="Germany">Deutschland</span>
+</address>
+<p><a href="mailto:mongrel@schulzex.de">mongrel@schulzex.de</a></p>
+  </details>
+</footer>
+<script>
+window.SteuertageSite = { label: german => german, motion: matchMedia('(prefers-reduced-motion: reduce)') };
+(() => {
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const face = {
+    clock: [[127,101,127,110,127,119],[127,119,127,128,127,137],[127,137,140,146,153,155]],
+    smile: [[108,118,108,124,108,130],[146,118,146,124,146,130],[109,146,127,172,145,146]],
+    attentive: [[107,115,107,122,107,129],[147,115,147,122,147,129],[119,156,127,164,135,156]],
+    blink: [[101,124,108,124,115,124],[139,124,146,124,153,124],[109,146,127,172,145,146]],
+    think: [[108,115,108,121,108,127],[146,119,146,125,146,131],[123,155,134,148,143,153]],
+    approve: [[101,125,108,115,115,125],[139,125,146,115,153,125],[109,146,127,174,145,146]],
+    surprise: [[108,111,108,119,108,127],[146,111,146,119,146,127],[121,150,127,172,133,150]],
+    wink: [[101,125,108,116,115,125],[146,118,146,124,146,130],[109,146,127,172,145,146]],
+    happy: [[99,123,108,108,117,123],[137,123,146,108,155,123],[105,144,127,177,149,144]],
+    sad: [[108,121,108,127,108,133],[146,121,146,127,146,133],[115,158,127,141,139,158]],
+    tired: [[101,124,108,130,115,124],[139,124,146,130,153,124],[121,151,127,159,133,151]],
+    sleep: [[101,125,108,125,115,125],[139,125,146,125,153,125],[121,152,127,165,133,152]],
+  };
+  const slim = new Set(['blink', 'approve', 'happy', 'tired', 'sleep']);
+  const icons = {
+    check: '<path d="M-23 1l14 15 33-32" stroke-width="15"/>',
+    question: '<path d="M-12 -8a12 12 0 1 1 18 10q-6 3-6 8M0 19v1"/>',
+    wait: '<path d="M-13 -19H13M-13 19H13M-10 -19v5q0 6 10 14 10 8 10 14v5M10 -19v5Q10 -8 0 0q-10 8-10 14v5"/><path d="M-7 14H7L0 6Z" fill="#ffc400" stroke="none"/>',
+    error: '<path d="M-13 -13l26 26m0-26l-26 26" stroke="#ff625b" stroke-width="8"/>',
+    flag: '<path d="M-15 19v-37m0 1c10-8 22 5 31-2v22c-9 7-21-6-31 2"/><path d="M-14-17l8-2v8l-8 2zm8 6 8 2v8l-8-2zm8-6 8 2v8l-8-2zm8 10 6-2v8l-6 2z" fill="#ffc400" stroke="none"/>',
+    progress: '<rect x="-19" y="-9" width="38" height="18" rx="8"/><rect x="-14" y="-4" width="19" height="8" rx="4" fill="#ffc400" stroke="none"/>',
+  };
+  for (const number of [1, 2, 3]) {
+    icons['count' + number] = '<text y="13" text-anchor="middle" fill="#ffc400" stroke="none" font-size="35" font-weight="800">' + number + '</text>';
+  }
+  const mix = (a, b, t) => a + (b - a) * t;
+  const smooth = t => t * t * (3 - 2 * t);
+  const clamp = t => Math.max(0, Math.min(1, t));
+
+  class SteuertageMascot {
+    constructor(host, { onSleep = () => {}, onWake = () => {}, playful = false } = {}) {
+      this.host = host;
+      this.onSleep = onSleep;
+      this.onWake = onWake;
+      this.playful = playful;
+      this.motion = window.SteuertageSite.motion;
+      this.visible = false;
+      this.sleeping = false;
+      this.desired = ['clock', 'check'];
+      this.target = 'clock';
+      this.coords = face.clock;
+      this.widths = [13.5, 13.5, 13.5];
+      this.angle = 0;
+      this.lastActivity = performance.now();
+      host.innerHTML = `<svg class="mascot-svg" viewBox="0 -3 256 260" aria-hidden="true">
+        <g class="mascot-body">
+          <g fill="#19181a" stroke="#fff" stroke-width="6.5" stroke-linejoin="round">
+            <path d="M64 61V45Q64 8 99 8h56q36 0 36 37v16h-27V44q0-6-7-6H99q-8 0-8 7v16Z"/>
+            <rect x="7" y="106" width="240" height="137" rx="33"/>
+            <path d="M58 142H42Q3 142 3 107V96Q3 58 45 58h164q43 0 43 38v11q0 34-40 35h-18"/>
+          </g>
+          <circle cx="127" cy="137" r="58" fill="#ffc400"/>
+          <g data-face fill="none" stroke="#19181a" stroke-linecap="round" stroke-linejoin="round"><path/><path/><path/></g>
+          <g data-status transform="translate(198 200)" fill="none" stroke="#ffb400" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"></g>
+        </g>
+        <g class="mascot-zzz"><text x="116" y="123" style="--delay:0s">Z</text><text x="122" y="123" style="--delay:1.3s">Z</text><text x="128" y="123" style="--delay:2.6s">Z</text></g>
+      </svg>`;
+      this.face = host.querySelector('[data-face]');
+      this.paths = [...this.face.children];
+      this.status = host.querySelector('[data-status]');
+      this.draw();
+      this.symbol('check');
+      if ('IntersectionObserver' in window) {
+        new IntersectionObserver(([entry]) => {
+          this.visible = entry.isIntersecting;
+          this.updateVisibility();
+        }).observe(host);
+      } else {
+        this.visible = true;
+        this.updateVisibility();
+      }
+      document.addEventListener('visibilitychange', () => this.updateVisibility());
+      this.motion.addEventListener('change', () => this.updateVisibility());
+      for (const event of ['pointermove', 'scroll', 'pointerdown', 'keydown', 'touchstart', 'click']) {
+        window.addEventListener(event, () => this.activity(), { passive: true });
+      }
+      window.addEventListener('pointermove', event => {
+        if (event.pointerType === 'touch' || this.paused || this.transition || this.sleeping || this.target === 'clock') return;
+        const bounds = host.getBoundingClientRect();
+        const centerX = bounds.left + bounds.width / 2;
+        const centerY = bounds.top + bounds.height / 2;
+        const x = (event.clientX - centerX) / Math.max(centerX, innerWidth - centerX, 1);
+        const y = (event.clientY - centerY) / Math.max(centerY, innerHeight - centerY, 1);
+        this.look = [mix(-4, 4, clamp((x + 1) / 2)), mix(-3, 3, clamp((y + 1) / 2))];
+        this.draw();
+      });
+      document.documentElement.addEventListener('pointerleave', () => {
+        if (!this.look) return;
+        this.look = null;
+        this.draw();
+      });
+    }
+
+    get paused() { return !this.visible || document.hidden || this.motion.matches; }
+
+    updateVisibility() {
+      this.host.classList.toggle('is-paused', this.paused);
+      this.host.dispatchEvent(new CustomEvent('berta-visibility', { detail: !this.paused }));
+      clearTimeout(this.idleTimer);
+      if (this.paused) {
+        if (this.transition) {
+          if (this.motion.matches) this.finish();
+          else {
+            cancelAnimationFrame(this.frame);
+            this.suspendedAt ??= performance.now();
+          }
+        }
+        this.status.querySelectorAll('[data-icon]').forEach(icon => icon.getAnimations().forEach(animation => animation.finish()));
+        if (this.motion.matches && this.sleeping) this.activity();
+      } else {
+        if (this.transition && this.suspendedAt != null) {
+          this.startedAt += performance.now() - this.suspendedAt;
+          this.suspendedAt = null;
+          this.frame = requestAnimationFrame(this.tick);
+        }
+        this.lastActivity = performance.now();
+        this.scheduleIdle();
+      }
+    }
+
+    activity() {
+      this.lastActivity = performance.now();
+      if (!this.sleeping) {
+        if (this.target === 'tired') this.render(...this.desired);
+        return;
+      }
+      this.sleeping = false;
+      this.host.classList.remove('is-sleeping');
+      this.resetSleep = setTimeout(() => this.host.classList.remove('has-sleep-effects'), 340);
+      this.render(...this.desired);
+      this.onWake();
+      this.scheduleIdle();
+    }
+
+    scheduleIdle() {
+      clearTimeout(this.idleTimer);
+      if (this.paused || this.sleeping) return;
+      const now = performance.now();
+      const sleepAt = this.lastActivity + 20000;
+      const blinkAt = this.nextBlink || now + 5100;
+      const tiredAt = this.playful && this.target !== 'tired' ? this.lastActivity + 16500 : Infinity;
+      this.nextBlink = blinkAt;
+      this.idleTimer = setTimeout(() => this.idle(), Math.max(30, Math.min(sleepAt, blinkAt, tiredAt) - now));
+    }
+
+    idle() {
+      if (this.paused || this.sleeping) return;
+      const now = performance.now();
+      if (now - this.lastActivity >= 19980 && this.desired[0] !== 'clock') {
+        this.sleeping = true;
+        clearTimeout(this.resetSleep);
+        this.host.classList.add('is-sleeping', 'has-sleep-effects');
+        this.render('sleep', this.desired[1]);
+        this.onSleep();
+        return;
+      }
+      if (this.playful && now - this.lastActivity >= 16480 && this.target !== 'clock') {
+        this.render('tired', this.desired[1]);
+      }
+      if (now >= this.nextBlink - 20) {
+        this.nextBlink = now + (this.playful ? 6200 : 8100);
+        if (!this.transition && ['smile', 'attentive', 'happy'].includes(this.target)) this.react('blink', 255);
+      }
+      if (this.desired[0] !== 'clock') this.scheduleIdle();
+    }
+
+    react(mood, duration = 760) {
+      if (this.sleeping || this.motion.matches) return;
+      clearTimeout(this.reaction);
+      this.render(mood, this.desired[1]);
+      this.reaction = setTimeout(() => {
+        if (!this.sleeping) this.render(...this.desired);
+      }, duration);
+    }
+
+    set(mood, status) {
+      clearTimeout(this.reaction);
+      this.desired = [mood, status];
+      this.activity();
+      this.render(mood, status);
+      this.scheduleIdle();
+    }
+
+    draw() {
+      this.face.setAttribute('transform', 'rotate(' + this.angle + ' 127 137)');
+      this.paths.forEach((path, index) => {
+        const [sx,sy,cx,cy,ex,ey] = this.coords[index].map((value, dimension) =>
+          value + (index < 2 && this.look ? this.look[dimension % 2] : 0));
+        path.setAttribute('d', `M${sx} ${sy}Q${cx} ${cy} ${ex} ${ey}`);
+        path.setAttribute('stroke-width', this.widths[index]);
+      });
+    }
+
+    symbol(id) {
+      if (this.statusId === id) return;
+      this.statusId = id;
+      const previous = this.status.lastElementChild;
+      for (const stale of [...this.status.children]) if (stale !== previous) stale.remove();
+      const next = document.createElementNS(svgNS, 'g');
+      next.dataset.icon = id;
+      next.innerHTML = icons[id] ?? icons.check;
+      this.status.append(next);
+      if (!previous) return;
+      if (this.paused) {
+        previous.remove();
+        return;
+      }
+      previous.getAnimations().forEach(animation => animation.cancel());
+      previous.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.75) rotate(12deg)' }],
+        { duration: 230, fill: 'forwards' }).onfinish = () => previous.remove();
+      next.animate([{ opacity: 0, transform: 'scale(.78) rotate(-12deg)' }, { opacity: 1, transform: 'scale(1)' }],
+        { duration: 340, easing: 'ease-out' });
+    }
+
+    finish() {
+      cancelAnimationFrame(this.frame);
+      this.coords = face[this.target];
+      this.widths = this.targetWidths;
+      this.angle = 0;
+      this.transition = false;
+      this.suspendedAt = null;
+      this.draw();
+    }
+
+    render(mood, status) {
+      this.symbol(status);
+      if (this.target === mood) return;
+      cancelAnimationFrame(this.frame);
+      this.look = null;
+      const from = this.coords;
+      const widths = this.widths;
+      const initial = this.angle;
+      const spin = (this.target === 'clock') !== (mood === 'clock') || initial > 0;
+      const end = initial + (spin ? 360 - initial % 360 : 0);
+      this.target = mood;
+      this.targetWidths = mood === 'clock' ? [13.5, 13.5, 13.5] : slim.has(mood) ? [6, 6, 6] : [9, 9, 6];
+      if (this.paused) {
+        this.finish();
+        return;
+      }
+      this.transition = true;
+      this.startedAt = performance.now();
+      this.suspendedAt = null;
+      const duration = spin ? 2050 : mood === 'blink' ? 120 : 360;
+      this.tick = now => {
+        const t = clamp((now - this.startedAt) / duration);
+        if (this.paused) {
+          this.suspendedAt ??= performance.now();
+          return;
+        }
+        if (t === 1) {
+          this.finish();
+          return;
+        }
+        const drift = smooth(t);
+        const morph = spin ? smooth(clamp((drift - .08) / .84)) : drift;
+        this.angle = mix(initial, end, drift);
+        this.coords = from.map((line, i) => line.map((value, j) => mix(value, face[mood][i][j], morph)));
+        this.widths = widths.map((value, i) => mix(value, this.targetWidths[i], morph));
+        this.draw();
+        this.frame = requestAnimationFrame(this.tick);
+      };
+      this.frame = requestAnimationFrame(this.tick);
+    }
+  }
+
+  window.SteuertageMascot = SteuertageMascot;
+})();
+
+(() => {
+  const host = document.querySelector('#mascot');
+  const speech = document.querySelector('#greeting');
+  const accessible = document.querySelector('#greeting-accessible');
+  const { label, motion } = window.SteuertageSite;
+  const messages = {
+    greeting: ['Hinter dieser Seite sind gerade alle fleißig.', 'Hello, I’m Berta!'],
+    help: ['Ich bin schon so gespannt!', 'I’d love to help you get set up.'],
+    click: ['Schön, dass du vorbeischaust!', 'I’m glad you’re here!'],
+    sleep: ['Ich mache kurz ein Nickerchen …', 'I’m taking a quick nap …'],
+    wake: ['Oh, da bist du ja wieder!', 'Oh, you’re back!'],
+  };
+  let message = 'greeting';
+  let writing;
+  let visible = false;
+  function show(key, animate = true) {
+    clearTimeout(writing);
+    message = key;
+    const value = label(...messages[key]);
+    accessible.textContent = value;
+    speech.classList.remove('is-typing');
+    if (!animate || motion.matches || document.hidden || !visible) {
+      speech.textContent = value;
+      return;
+    }
+    const letters = Array.from(value);
+    speech.textContent = '';
+    speech.classList.add('is-typing');
+    let index = 0;
+    function write() {
+      const char = letters[index++];
+      speech.textContent += char;
+      if (index < letters.length) writing = setTimeout(write, /[,.!?…]/.test(char) ? 145 : 37 + (index % 4) * 7);
+      else speech.classList.remove('is-typing');
+    }
+    write();
+  }
+  let wokeAt = -Infinity;
+  const mascot = new SteuertageMascot(host, {
+    onSleep: () => show('sleep'),
+    onWake: () => { wokeAt = performance.now(); show('wake'); },
+    playful: true,
+  });
+  let started = false;
+  host.addEventListener('berta-visibility', event => {
+    visible = event.detail;
+    if (!visible) show(message, false);
+    if (visible && !started) {
+      started = true;
+      setTimeout(() => {
+        if (mascot.target === 'clock') mascot.set('smile', 'check');
+        if (message === 'greeting') show('greeting');
+      }, 430);
+    }
+  });
+  if (motion.matches) mascot.set('smile', 'check');
+  show('greeting', false);
+  let lastClick = -Infinity;
+  host.addEventListener('click', () => {
+    const now = performance.now();
+    if (now - lastClick < 420 || now - wokeAt < 450) return;
+    lastClick = now;
+    if (mascot.target === 'clock') {
+      mascot.set('smile', 'check');
+      show('help');
+    } else {
+      mascot.set('clock', 'check');
+      show('click');
+    }
+  });
+  document.addEventListener('steuertage-language', () => show(message, false));
+})();
+
+</script>
+</body>
+</html>
