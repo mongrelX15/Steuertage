@@ -1,5 +1,111 @@
 # Änderungsprotokoll
 
+## 1.1.0
+
+Steuertage 1.1.0 erweitert die automatische Erfassung von Arbeitsstätte und Homeoffice und führt das überarbeitete Arbeitsprofil ein.
+
+### Automatische Erfassung
+
+- Pro Person lassen sich mehrere Arbeitsrechner, Netzwerkverbindungen und Arbeitsstätten konfigurieren. Überlappende Zeiten werden einmal gezählt.
+- Homeoffice kann über Rechnererreichbarkeit, einen eigenen Arbeitsstatus oder eine Kombination daraus erkannt werden. Die Prüfmethode lässt sich je Rechner festlegen. Bei der automatischen Prüfung bevorzugt Steuertage Ping, sofern eine geeignete IP-Adresse vorliegt.
+- Regelmäßige Arbeitstage und Mindestdauer lassen sich je Person festlegen. Der Erkennungsverlauf zeigt erfasste Zeiten und unterscheidet inaktive Signale von fehlenden Beobachtungsdaten.
+
+### Arbeitsprofil, Kalender und Export
+
+- Das Arbeitsprofil zeigt den Fortschritt bis zur Mindestdauer, Aufenthaltszeiten je Arbeitsstätte und verständliche Hinweise zur Konfiguration. Die Personenbearbeitung bündelt Entitätsauswahl und Prüfmethode je Rechner.
+- Manuelle Tagesarten haben Vorrang in Kalender, Statistik und Export. Beim Zurückstellen auf „Automatisch“ verwendet Steuertage die gespeicherte automatische Erkennung.
+- Standortkennzeichnungen, Statistik und Exporte schlüsseln mehrere Arbeitsstätten auf. Die mobile Kalenderansicht und Mehrfachauswahl wurden überarbeitet.
+- Neue Home-Assistant-Entitäten stellen Tagestyp, Arbeitsstätten, Zähler und offene Überprüfungen für Dashboards und Automatisierungen bereit.
+
+### Sicherungen und Update
+
+- Automatische lokale Sicherungen werden wöchentlich erstellt und vier Wochen aufbewahrt. Vollsicherungen können auch Personeneinstellungen enthalten.
+- Bestehende Einzelzonen, Einzelrechner-Konfigurationen und gespeicherte Tagesdaten werden übernommen.
+- Die Lizenzhinweise und der Copyright-Vermerk wurden ergänzt. Steuertage steht weiterhin unter der GNU General Public License Version 3.
+
+## 1.1.0-beta.3
+
+Die dritte Beta von Steuertage 1.1.0 erweitert die automatische Erkennung und überarbeitet das Arbeitsprofil und die Personenbearbeitung.
+
+### Neue Funktionen
+
+- Pro Person lassen sich mehrere Arbeitsrechner oder Netzwerkverbindungen erfassen. Jede Entität hat eine eigene Prüfmethode. Automatisch bevorzugt die aktive IP-Prüfung. Alternativ lässt sich ausschließlich der Entitätszustand verwenden. Eine erreichbare Entität genügt. Überlappende Zeiten werden einmal gezählt.
+- Die Erkennungsverläufe zeigen die verwendeten Signale und die Erreichbarkeit einzelner Rechner. Sie unterscheiden bestätigte Inaktivität von fehlenden Beobachtungsdaten. Der Verlauf lässt sich zwischen „Automatisch“ und „Ganzer Tag“ umschalten.
+- Die heutige Erfassung zeigt die angerechnete Zeit an der Arbeitsstätte und im Homeoffice, den Fortschritt bis zur persönlichen Mindestdauer und Aufenthaltszeiten je Arbeitsstätte. Die laufende Erkennung des zweiten Arbeitsorts bleibt bei einem bereits erfassten Tag sichtbar.
+
+### Verbesserungen
+
+- Arbeitsprofile lassen sich einzeln auf- und zuklappen. Farbige Statusanzeigen und ausführliche Meldungen machen fehlende Tracker, ungültige Zuordnungen und vorübergehend fehlende Signale kenntlich. Die Erkennungsdetails zeigen die zur gewählten Methode passenden Informationen.
+- Die Personenbearbeitung bündelt Entität und Prüfmethode pro Arbeitsrechner und zeigt die Anzahl gewählter Entitäten. Die Erkennungsmethode öffnet kompakt im Dialog. Ein erforderlicher Arbeitsstatus wird entsprechend beschriftet. Abbruch und Speicherfehler werden direkt im Dialog behandelt.
+- Manuell festgelegte Tagesarten haben Vorrang in Kalender, Statistik und Export. Automatisch erfasste Zeiten, Mischtage und Standortzuordnungen bleiben gespeichert und werden beim Zurückstellen auf „Automatisch“ wieder verwendet.
+- Die Kalenderlegende, die Standortkennzeichnungen und der mobile Kalender sind übersichtlicher. Zeitangaben erscheinen ohne Sekunden und Hinweise auf unbekannte Erkennungszustände sind konkreter.
+
+### Kompatibilität und Lizenz
+
+Vorhandene Einzelrechner-Konfigurationen und ältere unterstützte Sicherungen werden weiterhin berücksichtigt. Die Lizenzhinweise und der Copyright-Vermerk wurden ergänzt. Es gilt weiterhin die GNU General Public License Version 3.
+
+### Beta testen
+
+Dies ist eine Vorabversion. Rückmeldungen zu mehreren Arbeitsrechnern, Prüfmethoden, Erkennungsverläufen und zur Personenbearbeitung sind besonders willkommen. Fehler und Verbesserungsvorschläge kannst du über die [GitHub-Issues](https://github.com/mongrelX15/Steuertage/issues) melden. Danke fürs Testen!
+
+## 1.1.0-beta.2
+
+Die zweite Beta von Steuertage 1.1.0 erweitert die automatische Homeoffice-Erkennung und verbessert Kalender, Konfiguration und Sicherungen.
+
+### Neue Funktionen
+
+- Pro Person lassen sich regelmäßige Arbeitstage festlegen. Bei der Homeoffice-Erkennung stehen Rechnererreichbarkeit, ein eigener Arbeitsstatus oder eine Kombination aus beiden zur Wahl.
+- Liefert die Rechnerentität eine geeignete IP-Adresse, prüft Steuertage die Erreichbarkeit aktiv per Ping. Adressänderungen werden übernommen. Wenn direkte ICMP-Sockets nicht verfügbar sind, kann das Systemprogramm Ping einspringen. Bei Bedarf lässt sich ausdrücklich nur der Entitätszustand verwenden.
+- Die Personenkonfiguration zeigt Erkennungsweg, Status, Beginn und Dauer der Erreichbarkeit und bei aktiver IP-Prüfung die letzte erfolgreiche Prüfung. Kurze Neustartunterbrechungen können nach erneuter Bestätigung überbrückt werden. Bei reiner Rechnererkennung erscheint nach mehr als 16 Stunden ein Hinweis in der Konfiguration.
+
+### Verbesserungen
+
+- Der Kalender erklärt durchgestrichene Tage in der Legende. Wird ein solcher Tag manuell als Arbeitstag erfasst, erscheint er ohne Durchstreichung. Bei einer lückenhaften Auswahl zeigt die Überschrift die Anzahl der ausgewählten Tage. Die Desktop-Statistik trennt Monats- und Jahreswerte optisch.
+- Arbeitsrechner, Arbeitsstatus und Arbeitskalender lassen sich in der Personenbearbeitung durchsuchen. Der Dialog lässt sich per Klick außerhalb schließen und fragt bei ungespeicherten Änderungen nach.
+- PDF-, HTML- und CSV-Exporte trennen Standorttage und Erkennungsstatus übersichtlicher. Vollsicherungen bewahren auch Personeneinstellungen sowie die erfassten Zeiten des laufenden Tags.
+
+### Fehlerbehebungen
+
+- Bei einem IP-Wechsel werden Prüfergebnisse der alten Adresse verworfen. Fehlende Ping-Antworten und technische Prüffehler werden getrennt angezeigt.
+- Nach Updates lädt Home Assistant die Oberfläche über eine versionsabhängige Adresse. Erkennt Steuertage eine ältere Ansicht, bietet es innerhalb der Oberfläche das Neuladen der Seite an.
+
+### Übersetzungen
+
+- Die Hilfetexte zu Mindestdauer, Arbeitsstatus, Rechnererkennung und Arbeitskalender sind im Einrichtungsassistenten und im Personendialog auf Deutsch und Englisch aufeinander abgestimmt.
+
+## 1.1.0-beta.1
+
+Die neue Minor-Version erweitert Steuertage um mehrere Arbeitsstätten pro Person, personenbezogene Home-Assistant-Entitäten und automatische lokale Sicherungen. Diese Funktionen ergänzen die 1.0-Reihe abwärtskompatibel: bestehende Einzelzonen und gespeicherte Tagesdaten werden übernommen. Diese Version ist eine Vorabversion; die stabile 1.0.4 bleibt unverändert.
+
+### Neue Funktionen
+
+- **Mehrere Arbeitsstätten und Büro-Zonen pro Person:** In Einrichtung und Konfiguration lassen sich mehrere Arbeitszonen wählen. Anwesenheiten an verschiedenen Standorten werden für die Tageserkennung zusammengezählt; überlappende Zonen zählen nicht doppelt. Der optionale Arbeitskalender gilt für alle ausgewählten Arbeitszonen. Bestehende Einzelzonen werden beim Upgrade migriert.
+- **Standortzuordnung im Kalender:** Arbeitsstätten erhalten pro Person dauerhafte Nummern. Besuchte Standorte werden pro Tag gespeichert, als Kennzeichnung und Legende angezeigt und können bei einzelnen oder mehreren Bürotagen manuell zu- und abgewählt werden. Vorhandene Zuordnungen, historische Standorte und Änderungen bleiben nachvollziehbar; bei genau einem aktiven bekannten Standort erfolgt die Zuordnung automatisch. Administratoren können historische Standorte nach Sicherung und Bestätigung löschen, ohne den Tagestyp oder übrige Standorte zu verlieren.
+- **Standortauswertung und Exporte:** Jahresübersicht sowie CSV-, TXT-, HTML- und PDF-Berichte schlüsseln besuchte Standorte und Kombinationen auf. Ein Bürotag zählt insgesamt nur einmal, auch wenn mehrere Standorte zugeordnet sind. Standortnummern und zusätzliche Übersichten erscheinen nur, wenn mehrere relevante Standorte vorhanden sind.
+- **Native Entitäten pro Person:** Sensoren für heutigen Tagestyp und Arbeitsstätten, Homeoffice- und Arbeitsstätten-Tage im aktuellen Monat und Jahr, offene Überprüfungen und letzte automatische Erkennung sowie ein Binärsensor für erforderliche Überprüfungen. Die bestehende Tagestyp-Entität und ihre Unique ID bleiben erhalten; Werte aktualisieren sich nach automatischen und manuellen Änderungen sowie Wiederherstellungen.
+- **Automatische lokale Sicherungen:** Steuertage sichert die Verläufe aller Personen wöchentlich und hält automatische Sicherungen vier Wochen vor. Administratoren können sie im vorhandenen Dialog auswählen und wiederherstellen. Manuelle und automatische Sicherungen nutzen dasselbe Format samt Standortdaten und Löschprotokoll.
+
+### Funktionale Verbesserungen
+
+- Wochentage im Kalenderkopf steuern die Bereichsauswahl beim Ziehen und Umschalt-Klick; Schnellaktionen für Wochenende und alle Tage setzen die Filter. Einzeltage und Feiertage bleiben separat auswählbar.
+- Mehrfachauswahl am Desktop und auf Mobilgeräten ist klarer bedienbar; die mobile Beschriftung unterscheidet aktivierte Auswahl mit null, einem oder mehreren Tagen. Auswahl, Rückgängig und Wiederholen bleiben im Kalender zugänglich.
+- Bei manuellen Änderungen werden Standortzuordnungen gezielt auf Bürotage angewendet. Der erste aktive Standort wird für bisher unzugeordnete Bürotage gewählt; bereits vorhandene Zuordnungen bleiben erhalten.
+- Homeoffice erscheint in der Kalenderlegende nur, wenn es für die Person aktiviert ist oder im angezeigten Jahr historische Homeoffice-Tage vorhanden sind. Exporte kennzeichnen manuelle und automatische Erfassung und enthalten den Personennamen im Dateinamen.
+- Der Einrichtungsassistent und der Infodialog erläutern Arbeitszonen, gemeinsame Arbeitsstättenzeit, Mehrfachauswahl und Erkennungsablauf präziser.
+
+### Designoptimierungen
+
+- Kalenderkopf, Bereichsauswahl, Standortkennzeichen und Legende wurden auf Desktop und Mobilgeräten vereinheitlicht. Die Desktop-Legende trennt Statusgruppen horizontal; mobile Tagesfelder sind luftiger und Verlaufsbuttons kompakter.
+- Einheitliche Hover- und Fokuszustände für Schaltflächen und Datumsfelder; deutliche Auswahlumrandung und bessere Bedienung fokussierter Buttons ohne Größenänderung.
+- Die Monatsübersicht zeigt Dienstreisen nur bei vorhandenen Einträgen. Die Standortauswahl erscheint nur bei relevanten Bürotagen; der redundante Desktop-Hinweis entfällt. Der Infodialog hat einen zentrierten Schließen-Button und Links zur freiwilligen Projektunterstützung.
+
+### Fehlerbehebungen
+
+- Automatische und manuelle Standortzuordnungen bleiben nach Neustart und Rückkehr zur Automatik erhalten. Gemischte Mehrfachauswahlen ändern nur die ausgewählten Bürotage.
+- PDF-Spalten und Monatsüberschriften brechen bei Bedarf korrekt um. Leere Hinweisspalten werden in Exporten ausgelassen.
+- Assistentenbeschreibungen enthalten in Deutsch und Englisch keine sichtbaren Markdown-Links oder Codeformatierung für Netzwerkintegrationen und Gerätetracker mehr; Regressionstests sichern dies ab.
+- Regressionstests prüfen zusätzlich die Zustände der mobilen und Desktop-Mehrfachauswahl, Entitätskennungen, personenbezogene Auswertungen und Sicherungswiederherstellung.
+
 ## 1.0.4
 
 - Gesetzliche Feiertage nach Land und Region im Kalender anzeigen.

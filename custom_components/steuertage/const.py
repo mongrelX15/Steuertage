@@ -1,11 +1,15 @@
 """Constants for Steuertage."""
+import json
+from pathlib import Path
 from typing import Final
 
 DOMAIN: Final = "steuertage"
+PANEL_VERSION: Final = json.loads((Path(__file__).parent / "manifest.json").read_text())["version"]
 CONF_PERSON: Final = "person_entity"
 CONF_WORK_SIGNAL: Final = "work_signal"  # Legacy Beta 7 binary sensor.
 CONF_HOME_ZONE: Final = "home_zone"
 CONF_DEVICE_TRACKER: Final = "homeoffice_device"
+CONF_FORCE_ENTITY_REACHABILITY: Final = "force_entity_reachability"
 CONF_HA_USER_ID: Final = "ha_user_id"
 CONF_OFFICE_ZONE: Final = "office_zone"
 CONF_HOME_OFFICE_ENABLED: Final = "homeoffice_enabled"

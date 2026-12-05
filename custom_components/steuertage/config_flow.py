@@ -1,6 +1,9 @@
 """Config flow for Steuertage."""
 from __future__ import annotations
 
+import json
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 import probatio
@@ -12,6 +15,7 @@ from homeassistant.helpers.selector import NumberSelectorMode
 
 from .const import (
     CONF_DEVICE_TRACKER,
+    CONF_FORCE_ENTITY_REACHABILITY,
     CONF_HA_USER_ID,
     CONF_HOLIDAY_COUNTRY,
     CONF_HOLIDAY_SUBDIVISION,
@@ -29,7 +33,11 @@ from .const import (
     DOMAIN,
 )
 from .holiday_dates import supported_countries
-from .logic import find_person_configuration_conflicts
+from .logic import (
+    HINT_DISMISSED, HOME_OFFICE_METHOD, HOME_OFFICE_SIGNAL, METHODS, WEEKDAYS, WORKDAYS,
+    find_person_configuration_conflicts, homeoffice_method, normalize_office_zones,
+    normalize_computer_entities, entity_only_computers,
+)
 
 
 _SETUP_LINKS = {
@@ -39,8 +47,26 @@ _SETUP_LINKS = {
 }
 
 
+@lru_cache(maxsize=1)
+def holiday_region_help() -> dict[str, dict[str, str]]:
+    """Read the localized holiday help used by the setup flow."""
+    help_by_language = {}
+    for language in ("de", "en"):
+        path = Path(__file__).with_name("translations") / f"{language}.json"
+        translation = json.loads(path.read_text(encoding="utf-8"))
+        section = translation["config"]["step"]["user"]["sections"]["holidays"]
+        help_by_language[language] = {
+            "label": section["data"]["holiday_subdivision"],
+            "description": section["data_description"]["holiday_subdivision"],
+            "url": _SETUP_LINKS["regions_url"],
+        }
+    return help_by_language
+
+
+WORK_STATUS_DOMAINS = ("binary_sensor", "input_boolean", "switch", "light")
+
 _SETUP_SECTIONS = {
-    "homeoffice": (CONF_HOME_OFFICE_ENABLED, CONF_HOME_ZONE, CONF_DEVICE_TRACKER),
+    "homeoffice": (CONF_HOME_OFFICE_ENABLED, HOME_OFFICE_METHOD, CONF_HOME_ZONE, CONF_DEVICE_TRACKER, HOME_OFFICE_SIGNAL, CONF_FORCE_ENTITY_REACHABILITY),
     "work_calendar": (CONF_WORK_CALENDAR_ENABLED, CONF_WORK_CALENDAR),
     "holidays": (CONF_SHOW_HOLIDAYS, CONF_HOLIDAY_COUNTRY, CONF_HOLIDAY_SUBDIVISION),
 }
@@ -57,13 +83,16 @@ def _setup_errors(errors: dict[str, str]) -> dict[str, str]:
     sections_by_field = {
         key: name for name, fields in _SETUP_SECTIONS.items() for key in fields
     }
-    return {sections_by_field.get(key, key): error for key, error in errors.items()}
+    section_errors = {}
+    for key, error in errors.items():
+        section_errors.setdefault(sections_by_field.get(key, key), error)
+    return section_errors
 
 
 def _optional_entity_field(
     fields: dict[Any, Any],
     key: str,
-    domain: str,
+    domain: str | list[str],
     defaults: dict[str, Any],
 ) -> None:
     """Add an entity selector that stays optional when left blank."""
@@ -83,14 +112,16 @@ def _setup_schema(
     sections: dict[str, dict[Any, Any]] = {name: {} for name in _SETUP_SECTIONS}
     root = fields
     if include_person:
-        fields[probatio.Required(CONF_PERSON)] = selector.EntitySelector(
+        person = defaults.get(CONF_PERSON)
+        field = probatio.Required(CONF_PERSON, default=person) if person else probatio.Required(CONF_PERSON)
+        fields[field] = selector.EntitySelector(
             selector.EntitySelectorConfig(domain="person")
         )
 
-    fields[probatio.Required(
+    fields[probatio.Optional(
         CONF_OFFICE_ZONE,
-        default=defaults.get(CONF_OFFICE_ZONE) or "",
-    )] = selector.EntitySelector(selector.EntitySelectorConfig(domain="zone"))
+        default=normalize_office_zones(defaults.get(CONF_OFFICE_ZONE)),
+    )] = selector.EntitySelector(selector.EntitySelectorConfig(domain="zone", multiple=True))
     legacy_minutes = defaults.get(CONF_THRESHOLD_MINUTES)
     default_hours = defaults.get(
         CONF_THRESHOLD_HOURS,
@@ -104,13 +135,33 @@ def _setup_schema(
             min=0.5, max=24, step=0.5, mode=NumberSelectorMode.BOX
         )
     )
+    root[probatio.Optional(WORKDAYS, default=list(WEEKDAYS) if defaults.get(WORKDAYS) is None else defaults[WORKDAYS])] = selector.SelectSelector(
+        selector.SelectSelectorConfig(options=list(WEEKDAYS), multiple=True, translation_key="regular_workdays")
+    )
     fields = sections["homeoffice"]
     fields[probatio.Required(
         CONF_HOME_OFFICE_ENABLED,
-        default=bool(defaults.get(CONF_HOME_OFFICE_ENABLED, False)),
+        default=bool(defaults.get(CONF_HOME_OFFICE_ENABLED, defaults.get(CONF_DEVICE_TRACKER) or defaults.get(CONF_WORK_SIGNAL))),
     )] = selector.BooleanSelector()
+    method = homeoffice_method(defaults)
+    fields[probatio.Required(HOME_OFFICE_METHOD, default=method)] = selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=[*METHODS, *(["legacy"] if method == "legacy" else [])],
+            translation_key="homeoffice_method",
+        )
+    )
     _optional_entity_field(fields, CONF_HOME_ZONE, "zone", defaults)
-    _optional_entity_field(fields, CONF_DEVICE_TRACKER, "device_tracker", defaults)
+    computers = normalize_computer_entities(defaults.get(CONF_DEVICE_TRACKER))
+    fields[probatio.Optional(CONF_DEVICE_TRACKER, default=computers)] = selector.EntitySelector(
+        selector.EntitySelectorConfig(domain=["device_tracker", "binary_sensor"], multiple=True)
+    )
+    reachability = defaults.get(CONF_FORCE_ENTITY_REACHABILITY)
+    entity_only = entity_only_computers(reachability, computers)
+    fields[probatio.Optional(
+        CONF_FORCE_ENTITY_REACHABILITY,
+        default=reachability is True or (bool(computers) and len(entity_only) == len(computers)),
+    )] = selector.BooleanSelector()
+    _optional_entity_field(fields, HOME_OFFICE_SIGNAL, list(WORK_STATUS_DOMAINS), defaults)
     fields = sections["work_calendar"]
     fields[probatio.Required(
         CONF_WORK_CALENDAR_ENABLED,
@@ -151,10 +202,10 @@ def _base_schema(
         fields[vol.Required(CONF_PERSON)] = selector.EntitySelector(
             selector.EntitySelectorConfig(domain="person")
         )
-    fields[vol.Required(
+    fields[vol.Optional(
         CONF_OFFICE_ZONE,
-        default=defaults.get(CONF_OFFICE_ZONE) or "",
-    )] = selector.EntitySelector(selector.EntitySelectorConfig(domain="zone"))
+        default=normalize_office_zones(defaults.get(CONF_OFFICE_ZONE)),
+    )] = selector.EntitySelector(selector.EntitySelectorConfig(domain="zone", multiple=True))
     legacy_minutes = defaults.get(CONF_THRESHOLD_MINUTES)
     default_hours = defaults.get(
         CONF_THRESHOLD_HOURS,
@@ -231,8 +282,11 @@ def _normalize_base(values: dict[str, Any]) -> dict[str, Any]:
     values[CONF_THRESHOLD_HOURS] = max(
         0.5, min(24.0, round(float(values[CONF_THRESHOLD_HOURS]) * 2) / 2)
     )
-    values[CONF_HOME_OFFICE_ENABLED] = bool(values.get(CONF_HOME_OFFICE_ENABLED, False))
-    values[CONF_OFFICE_ZONE] = values.get(CONF_OFFICE_ZONE) or None
+    values[CONF_HOME_OFFICE_ENABLED] = bool(values.get(
+        CONF_HOME_OFFICE_ENABLED, values.get(CONF_DEVICE_TRACKER) or values.get(CONF_WORK_SIGNAL)
+    ))
+    values[CONF_DEVICE_TRACKER] = normalize_computer_entities(values.get(CONF_DEVICE_TRACKER))
+    values[CONF_OFFICE_ZONE] = normalize_office_zones(values.get(CONF_OFFICE_ZONE))
     values[CONF_WORK_CALENDAR_ENABLED] = bool(
         values.get(CONF_WORK_CALENDAR_ENABLED, bool(values.get(CONF_WORK_CALENDAR)))
     )
@@ -240,10 +294,22 @@ def _normalize_base(values: dict[str, Any]) -> dict[str, Any]:
     values[CONF_HA_USER_ID] = None
     for key in (CONF_DEVICE_TRACKER, CONF_HOME_ZONE, CONF_WORK_SIGNAL, CONF_WORK_CALENDAR):
         values[key] = values.get(key) or None
+    method = homeoffice_method(values)
+    if method != "legacy":
+        values[HOME_OFFICE_METHOD] = method
+        values[CONF_WORK_SIGNAL] = None
+    if method in {"legacy", "signal"}:
+        values[CONF_DEVICE_TRACKER] = None
+    if method not in {"combined", "signal"}:
+        values[HOME_OFFICE_SIGNAL] = None
     if not values[CONF_HOME_OFFICE_ENABLED]:
         values[CONF_HOME_ZONE] = None
         values[CONF_DEVICE_TRACKER] = None
         values[CONF_WORK_SIGNAL] = None
+        values[HOME_OFFICE_SIGNAL] = None
+    values[CONF_FORCE_ENTITY_REACHABILITY] = entity_only_computers(
+        values.get(CONF_FORCE_ENTITY_REACHABILITY), values.get(CONF_DEVICE_TRACKER) or []
+    )
     if not values[CONF_WORK_CALENDAR_ENABLED]:
         values[CONF_WORK_CALENDAR] = None
     values[CONF_SHOW_HOLIDAYS] = bool(values.get(CONF_SHOW_HOLIDAYS))
@@ -266,20 +332,35 @@ def _normalize_base(values: dict[str, Any]) -> dict[str, Any]:
 
 def _base_errors(values: dict[str, Any]) -> dict[str, str]:
     """Require the work zone before offering optional setup."""
-    return {} if values.get(CONF_OFFICE_ZONE) else {CONF_OFFICE_ZONE: "office_zone_required"}
+    return {}
 
 
 def _homeoffice_errors(values: dict[str, Any]) -> dict[str, str]:
     """Require a usable Homeoffice source."""
+    method = homeoffice_method(values)
+    if method not in {*METHODS, "legacy"}:
+        return {HOME_OFFICE_METHOD: "invalid_homeoffice_method"}
+    errors = {}
     if not values.get(CONF_HOME_ZONE):
-        return {CONF_HOME_ZONE: "home_zone_required"}
-    if not (values.get(CONF_DEVICE_TRACKER) or values.get(CONF_WORK_SIGNAL)):
-        return {CONF_DEVICE_TRACKER: "homeoffice_device_required"}
-    return {}
+        errors[CONF_HOME_ZONE] = "home_zone_required"
+    if method == "legacy" and not values.get(CONF_WORK_SIGNAL):
+        errors[HOME_OFFICE_METHOD] = "invalid_homeoffice_method"
+    if method in {"reachability", "combined"} and not values.get(CONF_DEVICE_TRACKER):
+        errors[CONF_DEVICE_TRACKER] = "homeoffice_device_required"
+    if method in {"signal", "combined"} and not values.get(HOME_OFFICE_SIGNAL):
+        errors[HOME_OFFICE_SIGNAL] = "homeoffice_signal_required"
+    elif method in {"signal", "combined"} and (
+        values[HOME_OFFICE_SIGNAL].partition(".")[0] not in WORK_STATUS_DOMAINS
+    ):
+        errors[HOME_OFFICE_SIGNAL] = "homeoffice_signal_invalid"
+    return errors
 
 
 def _feature_errors(values: dict[str, Any]) -> dict[str, str]:
     """Validate optional features only when enabled."""
+    days = values.get(WORKDAYS)
+    if days is not None and (not isinstance(days, list) or any(day not in WEEKDAYS for day in days)):
+        return {WORKDAYS: "invalid_workdays"}
     if values.get(CONF_HOME_OFFICE_ENABLED):
         errors = _homeoffice_errors(values)
         if errors:
@@ -307,33 +388,174 @@ def _find_conflicts(hass, values: dict[str, Any], *, exclude_entry_id: str | Non
     )
 
 
-class WorklogConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+PERSON_SETTINGS = {
+    CONF_OFFICE_ZONE, CONF_THRESHOLD_HOURS, CONF_HOME_OFFICE_ENABLED, CONF_HOME_ZONE,
+    CONF_DEVICE_TRACKER, HOME_OFFICE_METHOD, HOME_OFFICE_SIGNAL, WORKDAYS,
+    CONF_WORK_CALENDAR_ENABLED, CONF_WORK_CALENDAR, CONF_SHOW_HOLIDAYS,
+    CONF_HOLIDAY_COUNTRY, CONF_HOLIDAY_SUBDIVISION, HINT_DISMISSED, CONF_FORCE_ENTITY_REACHABILITY,
+}
+
+
+def person_settings(entry):
+    """Return editable values without exposing immutable person identity."""
+    current = _configuration(entry)
+    normalized = _normalize_base(dict(current))
+    normalized[HINT_DISMISSED] = bool(normalized.get(HINT_DISMISSED))
+    return {**{key: normalized.get(key) for key in PERSON_SETTINGS},
+            HOME_OFFICE_METHOD: homeoffice_method(current)}
+
+
+def validate_person_settings(hass, entry, updates, *, check_conflicts=True):
+    """Use the same normalization, feature and conflict checks in both editors."""
+    current = _configuration(entry)
+    raw = {**current, **updates}
+    if raw.get(HOME_OFFICE_METHOD) == "legacy" and not raw.get(CONF_WORK_SIGNAL):
+        return {}, {HOME_OFFICE_METHOD: "invalid_homeoffice_method"}
+    values = _normalize_base(raw)
+    errors = _base_errors(values) or _feature_errors(values)
+    if not errors and check_conflicts:
+        errors = {key: key for key in _find_conflicts(hass, values, exclude_entry_id=entry.entry_id)}
+    values.pop(CONF_PERSON, None)
+    return values, errors
+
+
+def validate_panel_settings(updates):
+    """Reject malformed websocket payloads before normalizing them."""
+    def entity(domain):
+        return vol.Match(r"^" + domain + r"\.[a-z0-9_]+$")
+
+    computer = vol.Any(entity("device_tracker"), entity("binary_sensor"))
+    return vol.Schema({
+        CONF_OFFICE_ZONE: [entity("zone")],
+        CONF_THRESHOLD_HOURS: vol.All(vol.Coerce(float), vol.Range(min=0.5, max=24)),
+        CONF_HOME_OFFICE_ENABLED: bool,
+        CONF_HOME_ZONE: vol.Any(None, entity("zone")),
+        CONF_DEVICE_TRACKER: vol.Any(None, computer, [computer]),
+        CONF_FORCE_ENTITY_REACHABILITY: vol.Any(bool, [computer]),
+        HOME_OFFICE_METHOD: vol.In((*METHODS, "legacy")),
+        HOME_OFFICE_SIGNAL: vol.Any(None, *(entity(domain) for domain in WORK_STATUS_DOMAINS)),
+        WORKDAYS: vol.Any(None, [vol.In(WEEKDAYS)]),
+        CONF_WORK_CALENDAR_ENABLED: bool,
+        CONF_WORK_CALENDAR: vol.Any(None, entity("calendar")),
+        CONF_SHOW_HOLIDAYS: bool,
+        CONF_HOLIDAY_COUNTRY: str,
+        CONF_HOLIDAY_SUBDIVISION: str,
+        HINT_DISMISSED: bool,
+    })(updates)
+
+
+def backup_person_settings(entry):
+    """Export the effective settings, including legacy sources and exact thresholds."""
+    current = _configuration(entry)
+    hours = current.get(CONF_THRESHOLD_HOURS)
+    if hours is None:
+        hours = float(current.get(CONF_THRESHOLD_MINUTES, DEFAULT_THRESHOLD_HOURS * 60)) / 60
+    hours = max(0.5, min(24.0, float(hours)))
+    normalized = _normalize_base({**current, CONF_THRESHOLD_HOURS: hours})
+    settings = {key: normalized.get(key) for key in PERSON_SETTINGS}
+    settings[HOME_OFFICE_METHOD] = homeoffice_method(current)
+    settings[HINT_DISMISSED] = bool(current.get(HINT_DISMISSED))
+    settings[CONF_THRESHOLD_HOURS] = hours
+    if settings[HOME_OFFICE_METHOD] == "legacy":
+        settings[CONF_WORK_SIGNAL] = current.get(CONF_WORK_SIGNAL)
+    return settings
+
+
+def backup_restore_options(hass, operations):
+    """Validate all proposed options against the final set of person configurations."""
+    options = []
+    for coordinator, person in operations:
+        if "person_settings" not in person:
+            continue
+        entry = hass.config_entries.async_get_entry(coordinator.entry_id)
+        if entry is None or entry.domain != DOMAIN:
+            raise ValueError("Keine passende Steuertage-Person gefunden.")
+        raw = person["person_settings"]
+        if not isinstance(raw, dict):
+            raise ValueError("Ungültige Personeneinstellungen in der Sicherung.")
+        updates = validate_panel_settings({key: value for key, value in raw.items() if key != CONF_WORK_SIGNAL})
+        if CONF_WORK_SIGNAL in raw:
+            updates[CONF_WORK_SIGNAL] = vol.Match(r"^binary_sensor\.[a-z0-9_]+$")(raw[CONF_WORK_SIGNAL])
+        values, errors = validate_person_settings(hass, entry, updates, check_conflicts=False)
+        if errors:
+            raise ValueError("Ungültige Personeneinstellungen: " + ", ".join(sorted(errors.values())))
+        if CONF_THRESHOLD_HOURS in updates:
+            values[CONF_THRESHOLD_HOURS] = updates[CONF_THRESHOLD_HOURS]
+        options.append((entry, values))
+
+    replacements = {entry.entry_id: values for entry, values in options}
+    configurations = [
+        {"entry_id": entry.entry_id, "values": {**entry.data, **replacements[entry.entry_id]}}
+        if entry.entry_id in replacements else {"entry_id": entry.entry_id, "values": _configuration(entry)}
+        for entry in hass.config_entries.async_entries(DOMAIN)
+    ]
+    for entry, values in options:
+        errors = find_person_configuration_conflicts(
+            {**entry.data, **values}, configurations, exclude_entry_id=entry.entry_id,
+        )
+        if errors:
+            raise ValueError("Konflikt in den gesicherten Personeneinstellungen: " + ", ".join(sorted(errors)))
+    return options
+
+
+def _submitted_person_setup(values, current=None):
+    """Keep the original submission for display and clear omitted sources."""
+    submitted = _flatten_setup(values)
+    current = current or {}
+    reachability = submitted.get(CONF_FORCE_ENTITY_REACHABILITY, False)
+    if reachability is False:
+        # Turning off the global switch restores automatic checks. An existing
+        # per-computer mix is edited in the work profile and survives this form.
+        computers = normalize_computer_entities(current.get(CONF_DEVICE_TRACKER))
+        entity_only = entity_only_computers(current.get(CONF_FORCE_ENTITY_REACHABILITY), computers)
+        if len(entity_only) < len(computers):
+            reachability = entity_only_computers(
+                entity_only, normalize_computer_entities(submitted.get(CONF_DEVICE_TRACKER))
+            )
+    return {
+        **current,
+        **submitted,
+        **{key: submitted.get(key) for key in (CONF_HOME_ZONE, CONF_DEVICE_TRACKER, HOME_OFFICE_SIGNAL)},
+        CONF_FORCE_ENTITY_REACHABILITY: reachability,
+    }
+
+
+class _PersonSetupForm:
+    """Share the native one-page form between setup and options."""
+
+    def _show_person_setup(self, defaults, errors=None):
+        return self.async_show_form(
+            step_id=self._person_setup_step,
+            description_placeholders=_SETUP_LINKS,
+            data_schema=_setup_schema(defaults, include_person=self._person_setup_step == "user"),
+            errors=_setup_errors(errors or {}),
+        )
+
+
+class WorklogConfigFlow(_PersonSetupForm, config_entries.ConfigFlow, domain=DOMAIN):
     """Set up one independently tracked person."""
 
-    VERSION = 1
+    VERSION = 2
+    _person_setup_step = "user"
 
-    async def async_step_user(self, user_input: dict[str, Any] | None = None):
-        """Collect all setup settings on one page."""
+    async def async_step_user(self, user_input=None):
         await self.hass.async_add_executor_job(supported_countries)
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            user_input = _flatten_setup(user_input)
-            values = _normalize_base(dict(user_input))
-            errors = _base_errors(values) or _feature_errors(values)
-            if not errors:
-                self._person_entity = values[CONF_PERSON]
-                await self.async_set_unique_id(self._person_entity)
-                self._abort_if_unique_id_configured()
-                errors = {key: key for key in _find_conflicts(self.hass, values)}
-            if not errors:
-                self._draft_config = values
-                return await self.async_step_finish()
-        return self.async_show_form(
-            step_id="user",
-            description_placeholders=_SETUP_LINKS,
-            data_schema=_setup_schema(user_input),
-            errors=_setup_errors(errors),
-        )
+        if user_input is None:
+            return self._show_person_setup({})
+        return await self._save_person_setup(_submitted_person_setup(user_input))
+
+    async def _save_person_setup(self, draft):
+        values = _normalize_base(dict(draft))
+        errors = _base_errors(values) or _feature_errors(values)
+        if not errors:
+            self._person_entity = values[CONF_PERSON]
+            await self.async_set_unique_id(self._person_entity)
+            self._abort_if_unique_id_configured()
+            errors = {key: key for key in _find_conflicts(self.hass, values)}
+        if errors:
+            return self._show_person_setup(draft, errors)
+        self._draft_config = values
+        return await self.async_step_finish()
 
     async def async_step_features(self, user_input: dict[str, Any] | None = None):
         """Offer optional features explicitly instead of implying inline fields."""
@@ -443,41 +665,26 @@ class WorklogConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return WorklogOptionsFlow()
 
 
-class WorklogOptionsFlow(config_entries.OptionsFlow):
+class WorklogOptionsFlow(_PersonSetupForm, config_entries.OptionsFlow):
     """Update required settings and manage optional feature steps."""
 
-    async def async_step_init(self, user_input: dict[str, Any] | None = None):
-        """Update all settings on one page."""
+    _person_setup_step = "init"
+
+    async def async_step_init(self, user_input=None):
         await self.hass.async_add_executor_job(supported_countries)
         current = _configuration(self.config_entry)
-        if user_input is not None:
-            user_input = _flatten_setup(user_input)
-            values_for_form = {
-                **current,
-                **user_input,
-                CONF_HOLIDAY_SUBDIVISION: user_input.get(CONF_HOLIDAY_SUBDIVISION, ""),
-            }
-            values = _normalize_base(dict(values_for_form))
-            errors = _base_errors(values) or _feature_errors(values)
-            if not errors:
-                errors = {key: key for key in _find_conflicts(
-                    self.hass, values,
-                    exclude_entry_id=self.config_entry.entry_id
-                )}
-            if not errors:
-                values.pop(CONF_PERSON, None)
-                return self.async_create_entry(title="", data=values)
-            return self.async_show_form(
-                step_id="init",
-                description_placeholders=_SETUP_LINKS,
-                data_schema=_setup_schema(values_for_form, include_person=False),
-                errors=_setup_errors(errors),
-            )
-        return self.async_show_form(
-            step_id="init",
-            description_placeholders=_SETUP_LINKS,
-            data_schema=_setup_schema(current, include_person=False),
-        )
+        if user_input is None:
+            return self._show_person_setup(current)
+        draft = _submitted_person_setup(user_input, current)
+        draft[CONF_OFFICE_ZONE] = user_input.get(CONF_OFFICE_ZONE, [])
+        draft[CONF_HOLIDAY_SUBDIVISION] = user_input.get("holidays", {}).get(CONF_HOLIDAY_SUBDIVISION, "")
+        return await self._save_person_setup(draft)
+
+    async def _save_person_setup(self, draft):
+        values, errors = validate_person_settings(self.hass, self.config_entry, draft)
+        if errors:
+            return self._show_person_setup(draft, errors)
+        return self.async_create_entry(title="", data=values)
 
     async def async_step_manage(self, user_input: dict[str, Any] | None = None):
         """Show optional features and explicit disable actions."""
