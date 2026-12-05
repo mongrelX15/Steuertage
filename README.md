@@ -6,6 +6,10 @@
 
 **Steuertage** hilft dabei, Arbeitsstätte- und Homeoffice-Tage für die Steuererklärung in Home Assistant zu erfassen und auszuwerten. Die Integration erkennt Tage anhand deiner Zonen, optional deines Homeoffice-Signals und eines optionalen Arbeitskalenders. Im Seitenleisten-Panel kannst du Tage prüfen und manuell ändern, Auswertungen erstellen und deine Daten sichern.
 
+**[Steuertage-Webseite besuchen](https://mongrelx15.github.io/Steuertage/)**
+
+![Arbeitsprofil im hellen Design](docs/images/arbeitsprofil-hell.png)
+
 > Steuertage unterstützt die Erfassung von Arbeitstagen. Für die Richtigkeit und Vollständigkeit der Steuererklärung bist du selbst verantwortlich. Alle Angaben ohne Gewähr.
 
 ## Was Steuertage kann
@@ -51,8 +55,6 @@ Aktiviere die optionale Homeoffice-Erfassung und wähle deine Home-Zone. Die Per
 | Arbeitsstatus | Ein geeignetes binäres Signal ist aktiv, zum Beispiel ein VPN-Sensor. |
 
 Bei geeigneter IP-Adresse prüft Steuertage den Arbeitsrechner aktiv per Ping und übernimmt gemeldete Adressänderungen. Für Geräte, die dauerhaft keine Ping-Antwort liefern, kannst du je Rechner **Nur Entitätszustand verwenden** wählen. Das Arbeitsprofil zeigt die Prüfmethode, den Fortschritt bis zur Mindestdauer, Aufenthalte an Arbeitsstätten sowie die bestätigte Erreichbarkeitsdauer und den Tagesverlauf. Bei mehreren Rechnern sind gemeinsame und einzelne Erreichbarkeitszeiten sichtbar.
-
-![Arbeitsprofil im hellen Design](docs/images/arbeitsprofil-hell.png)
 
 ## Kalender und Auswertung
 
