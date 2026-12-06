@@ -246,7 +246,9 @@ const { chromium }=require("playwright");
       worklog_person_entity: "person.other", worklog_entry_id: "other",
     } };
     const multiple = document.createElement("template");
-    multiple.innerHTML = panel._configMarkup([calendar, second]);
+    const layoutCalendars = [calendar, second];
+    multiple.innerHTML = panel._configMarkup(layoutCalendars, panel._personTabsMarkup(layoutCalendars));
+    report.personLayout.personTabs = multiple.content.querySelectorAll(".person-tab").length;
     report.personLayout.multiple = multiple.content.querySelectorAll(".config-card").length;
     report.personLayout.editActions = multiple.content.querySelectorAll("[data-edit-person]").length;
     person.worklog_homeoffice_diagnostics = {
@@ -430,9 +432,12 @@ const { chromium }=require("playwright");
     const profile = () => root.querySelector("[data-profile-id='calendar.test']");
     const badge = () => profile().querySelector("[data-profile-status] .config-status-badge");
     const is = (severity, label) => badge().classList.contains(severity) && badge().textContent === label;
-    const singleOpen = profile().open;
-    profile().querySelector("summary").click();
-    const collapsed = !profile().open && badge().getClientRects().length > 0;
+    const profileVisible = card => Boolean(card?.querySelector(".profile-body")?.getClientRects().length);
+    const singleOpen = profileVisible(profile());
+    const profileHeader = profile().querySelector(".config-title");
+    profileHeader.click();
+    const staysOpen = profileVisible(profile()) && profile().tagName === "ARTICLE" &&
+      profileHeader.tagName === "HEADER" && !profileHeader.querySelector(".profile-chevron");
     a.worklog_homeoffice_enabled = true;
     a.worklog_homeoffice_method = "combined";
     a.worklog_device_tracker = wifi;
@@ -440,48 +445,85 @@ const { chromium }=require("playwright");
     states["input_boolean.work"] = entity("input_boolean.work", "unknown");
     states["zone.home"] = entity("zone.home", "0");
     sample();
-    const warning = !profile().open && is("warning", language === "de" ? "Handlungsbedarf" : "Action needed");
+    const warning = profileVisible(profile()) && is("warning", language === "de" ? "Handlungsbedarf" : "Action needed");
     delete states[wifi];
     sample();
-    const errorFirst = !profile().open && is("error", language === "de" ? "Konfigurationsfehler" : "Configuration error");
+    const errorFirst = profileVisible(profile()) && is("error", language === "de" ? "Konfigurationsfehler" : "Configuration error");
     states[wifi] = entity(wifi, "not_home");
     states["person.test"].attributes.device_trackers.push("device_tracker.phone");
     sample();
-    const info = !profile().open && is("info", language === "de" ? "Signal nicht verfügbar" : "Signal unavailable");
+    const info = profileVisible(profile()) && is("info", language === "de" ? "Signal nicht verfügbar" : "Signal unavailable");
     states["input_boolean.work"].state = "off";
     sample();
-    const recovered = !profile().open && is("ok", "Konfiguration OK".replace("Konfiguration", language === "de" ? "Konfiguration" : "Configuration"));
+    const recovered = profileVisible(profile()) && is("ok", "Konfiguration OK".replace("Konfiguration", language === "de" ? "Konfiguration" : "Configuration"));
     const extra = "calendar.extra";
     states[extra] = entity(extra, "off", { worklog_person_entity: "person.extra", worklog_person_name: "AAA",
       worklog_homeoffice_enabled: false });
     states["person.extra"] = entity("person.extra", "home");
     sample();
     const otherProfileCard = () => root.querySelector("[data-profile-id='calendar.extra']");
-    const defaultIndependent = !otherProfileCard().open && !profile().open;
-    otherProfileCard().querySelector("summary").click();
-    profile().querySelector("summary").click();
-    const both = otherProfileCard().open && profile().open;
-    profile().querySelector("summary").click();
+    const chooseProfile = id => root.querySelector(`[data-calendar="${id}"]`).click();
+    const defaultIndependent = !otherProfileCard() && profileVisible(profile());
+    chooseProfile(extra);
+    const chosenProfile = profileVisible(otherProfileCard()) && !profile();
+    chooseProfile("calendar.test");
+    const both = chosenProfile && profileVisible(profile()) && !otherProfileCard();
+    chooseProfile(extra);
     root.querySelector("[data-tab='calendar']").click();
     root.querySelector("[data-tab='config']").click();
     states[extra].attributes.worklog_person_name = "ZZZ";
     sample();
-    const retained = !profile().open && otherProfileCard().open;
-    const header = profile().querySelector("summary");
+    const retained = profileVisible(otherProfileCard()) && !profile() &&
+      root.querySelector(`[data-calendar="${extra}"]`).textContent === "ZZZ";
+    chooseProfile("calendar.test");
+    const header = profile().querySelector(".config-title");
     const fitsHeader = header.scrollWidth <= header.clientWidth + 2;
     const edit = panel._editPersonSettings;
     let editInvoked = false;
     panel._editPersonSettings = () => { editInvoked = true; };
     header.querySelector("[data-edit-person]").click();
     panel._editPersonSettings = edit;
-    const independentEdit = editInvoked && !profile().open;
-    header.click();
-    report.profiles = { singleOpen, collapsed, warning, errorFirst, info, recovered,
+    const independentEdit = editInvoked && profileVisible(profile());
+    report.profiles = { singleOpen, staysOpen, warning, errorFirst, info, recovered,
       defaultIndependent, both, retained, fitsHeader, independentEdit };
     panel.hass = originalHass;
     report.validation = { initial, tracker, temporary, restored, broken, unset, signalOnly, computerOnly, legacy, disabled, stable, feedbackFits };
     await panel._editPersonSettings("test");
     const dialog = root.querySelector("[data-person-settings-dialog]");
+    const closeAppearance = element => {
+      const button = element.querySelector(".dialog-close-header > .dialog-close-button");
+      const style = getComputedStyle(button);
+      const rect = button.getBoundingClientRect();
+      const padding = getComputedStyle(button.parentElement.parentElement);
+      return [
+        button.textContent, rect.width, rect.height,
+        parseFloat(padding.paddingInlineEnd) + parseFloat(style.marginInlineEnd),
+        parseFloat(padding.paddingBlockStart) + parseFloat(style.marginBlockStart),
+        style.display, style.placeItems, style.backgroundColor, style.borderWidth, style.borderStyle,
+        style.borderRadius, style.fontSize, style.lineHeight, style.transition,
+      ];
+    };
+    report.closeButtons = [closeAppearance(dialog)];
+    for (const markup of [panel._configInfoMarkup(), panel._dataManagementMarkup([])]) {
+      const template = document.createElement("template");
+      template.innerHTML = markup;
+      const preview = template.content.firstElementChild;
+      root.append(preview);
+      const assertInitialFocus = () => {
+        const heading = preview.querySelector("[autofocus]");
+        const close = preview.querySelector(".dialog-close-button");
+        return root.activeElement === heading && getComputedStyle(close).outlineStyle === "none";
+      };
+      preview.showModal();
+      const initialFocus = assertInitialFocus();
+      report.closeButtons.push(closeAppearance(preview));
+      preview.close();
+      preview.showModal();
+      report.closeFocus ??= [];
+      report.closeFocus.push(initialFocus && assertInitialFocus());
+      preview.close();
+      preview.remove();
+    }
     const visible = [...dialog.querySelectorAll("form, fieldset, label, .person-computer-row, .person-picker-trigger")].filter(element => element.getClientRects().length);
     const bounds = dialog.getBoundingClientRect();
     const overflow = [dialog, ...visible].filter(element => {
@@ -535,6 +577,45 @@ const { chromium }=require("playwright");
     reopened.querySelector("form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await new Promise(resolve => reopened.addEventListener("close", resolve, { once: true }));
     report.computers.afterSaveRemoval = [savedSettings.homeoffice_device, savedSettings.force_entity_reachability];
+    if (native && language === "en" && (width === 390 || width === 1050)) {
+      // The settings fixture restored the original single-person state above.
+      panel._hass.states = { ...panel._hass.states, [extra]: states[extra],
+        "person.extra": entity("person.extra", "home", { entity_picture: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a66kAAAAASUVORK5CYII=" }) };
+      panel._hass.connection.sendMessagePromise = async () => ({ sites: [], deletions: [] });
+      panel._hass.connection.subscribeMessage = async (receive, request) => {
+        if (request.entity_id) {
+          const events = request.entity_id === "calendar.extra"
+            ? [{ start: panel._exportFrom, summary: "Urlaub" }] : [];
+          receive({ events });
+        }
+        return () => {};
+      };
+      panel._calendarEntityId = "calendar.test";
+      panel._tab = "export";
+      panel._render();
+      await panel._loadExportEvents();
+      const tabs = root.querySelector(".person-tabs");
+      const buttons = [...tabs.querySelectorAll(".person-tab")];
+      window.personNavigation = {
+        exportState: () => ({
+          connected: root.querySelector(".person-tabs") === tabs &&
+            buttons.every(button => button.isConnected && tabs.contains(button)),
+          selected: panel._calendarEntityId,
+          events: panel._exportEvents?.length,
+          reportPerson: panel._exportReport().person,
+        }),
+        setCalendars: ids => {
+          const hass = panel._hass;
+          const states = Object.fromEntries(Object.entries(hass.states).filter(([id]) => !id.startsWith("calendar.")));
+          for (const id of ids) {
+            states["calendar." + id] = entity("calendar." + id, "off", {
+              worklog_person_entity: "person." + id, worklog_person_name: "Profile " + id + " with a long name",
+            });
+          }
+          panel.hass = { ...hass, states };
+        },
+      };
+    }
     return { report, overflow };
 
    },{theme,native,language,width});
@@ -566,10 +647,10 @@ const { chromium }=require("playwright");
    assert.ok(result.report.calendar.selects);
    assert.deepEqual(result.report.personLayout, {
      sameSurface: true, ordered: true, grouped: true,
-     tab: de ? "Arbeitsprofil" : "Work profile",
-     title: de ? "Arbeitsprofil" : "Work profile",
+     tab: de ? "Konfiguration" : "Configuration",
+     title: de ? "Konfiguration" : "Configuration",
      status: de ? "Erkennungsstatus" : "Detection status",
-     single: 1, multiple: 2, editActions: 2,
+     single: 1, multiple: 1, editActions: 1, personTabs: 2,
    });
    assert.deepEqual(result.report.legend, { heading: de ? "Legende" : "Legend", groups: 2, sites: 2, fits: true });
    assert.deepEqual(result.report.detection, {
@@ -579,6 +660,10 @@ const { chromium }=require("playwright");
      requirements: 3, unknownSignal: [[de ? "Arbeitsstatus nicht verfügbar" : "Work status unavailable", false]], fits: true, signal: ["credited", "home_zone", "work_status"], noComputer: true,
    });
    for (const [key, resultValue] of Object.entries(result.report.profiles)) assert.equal(resultValue, true, key);
+   assert.deepEqual(result.report.closeFocus, [true, true], JSON.stringify({ width, theme, language }));
+   for (const appearance of result.report.closeButtons.slice(1)) {
+     assert.deepEqual(appearance, result.report.closeButtons[0], JSON.stringify({ width, theme, language }));
+   }
    const v = result.report.validation;
    const checked = { codes: [], visible: [["checked", de ? "Konfiguration erfolgreich geprüft." : "Configuration checked successfully.", "mdi:check-circle-outline"]] };
    assert.deepEqual(result.report.sharedComputer, [{ code: "computer_shared", severity: "warning" }]);
@@ -635,6 +720,123 @@ const { chromium }=require("playwright");
      assert.deepEqual(result.overflow,[],JSON.stringify({theme,native,language}));
    }
    console.log(width, theme, language, result.report.calendar.normalHeight, result.report.calendar.heights.join("/"));
+   if (native && language === "en" && (width === 390 || width === 1050)) {
+     const tabs = page.locator(".person-tabs");
+     const pressed = page.locator(".person-tab[aria-pressed='true']");
+     const person = id => tabs.locator(`[data-calendar="calendar.${id}"]`);
+     const act = button => width < 500 ? button.tap() : button.click();
+     const main = tab => page.locator(`[data-tab="${tab}"]`);
+     const heading = page.locator(".view-header");
+     const backup = page.locator("[data-open-data-management]");
+     const labels = await tabs.locator(".person-tab").allTextContents();
+     const checkView = async (label, eyebrow) => {
+       assert.equal(await heading.locator("h2").textContent(), label);
+       assert.equal(await heading.locator(".eyebrow").textContent(), eyebrow);
+       assert.deepEqual(await tabs.locator(".person-tab").allTextContents(), labels);
+     };
+     await checkView("Data & Export", "REPORTS & BACKUPS");
+     const textEffects = control => control.evaluate(node => {
+       const style = getComputedStyle(node);
+       return [style.webkitTextStrokeWidth, style.textShadow];
+     });
+     for (const control of [heading.locator(".eyebrow"), main("export"), pressed]) {
+       assert.deepEqual(await textEffects(control), ["0px", "none"]);
+     }
+     for (const control of [heading.locator("h2"), person("extra")]) {
+       assert.deepEqual(await textEffects(control), ["0px", "none"]);
+     }
+     assert.equal(await page.locator("[data-export-calendar]").count(), 0);
+     for (const [id, events, reportPerson] of [["extra", 1, "ZZZ"], ["test", 0, await person("test").textContent()], ["extra", 1, "ZZZ"], ["extra", 1, "ZZZ"]]) {
+       await act(person(id));
+       const selected = "calendar." + id;
+       await page.waitForFunction(({ selected, events }) => {
+         const state = window.personNavigation.exportState();
+         return state.selected === selected && state.events === events;
+       }, { selected, events });
+       assert.deepEqual(await page.evaluate(() => window.personNavigation.exportState()), { connected: true, selected, events, reportPerson });
+       assert.equal(await pressed.getAttribute("data-calendar"), selected);
+       assert.equal(await backup.isVisible(), true);
+     }
+     await act(main("calendar"));
+     await checkView("Calendar", "WORKDAYS & TRACKING");
+     const avatar = page.locator(".calendar-header-avatar .profile-avatar");
+     const image = page.locator(".calendar-header-avatar img");
+     assert.equal(await image.getAttribute("src"), "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a66kAAAAASUVORK5CYII=");
+     const size = width < 500 ? 48 : 52;
+     const bounds = await avatar.boundingBox();
+     assert.deepEqual([bounds.width, bounds.height], [size, size]);
+     await act(person("test"));
+     assert.equal(await avatar.getAttribute("icon"), "mdi:account-circle-outline");
+     await act(person("extra"));
+     assert.equal(await image.count(), 1);
+     assert.equal(await pressed.getAttribute("data-calendar"), "calendar.extra");
+     await act(main("config"));
+     await checkView("Configuration", "PEOPLE & SETTINGS");
+     assert.equal(await page.locator("[data-profile-id]").count(), 1);
+     assert.equal(await page.locator("[data-profile-id]").getAttribute("data-profile-id"), "calendar.extra");
+     await person("test").press("Enter");
+     assert.equal(await page.locator("[data-profile-id]").getAttribute("data-profile-id"), "calendar.test");
+     await act(main("export"));
+     assert.equal(await pressed.getAttribute("data-calendar"), "calendar.test");
+     await page.evaluate(() => window.personNavigation.setCalendars(["test", "extra", "one", "two", "three", "four"]));
+     assert.equal(await tabs.locator(".person-tab").count(), 6);
+     assert.equal(await tabs.evaluate(node => getComputedStyle(node).overflowX === "auto" && (node.clientWidth > 500 || node.scrollWidth > node.clientWidth)), true);
+     await page.evaluate(() => window.personNavigation.setCalendars(["test", "extra", "one", "two", "three", "four", "five", "six", "seven", "zzlast"]));
+     assert.equal(await tabs.locator(".person-tab").count(), 10);
+     const fullyVisible = id => person(id).evaluate(button => {
+       const clip = button.parentElement.getBoundingClientRect();
+       const rect = button.getBoundingClientRect();
+       return rect.left >= clip.left - 1 && rect.right <= clip.right + 1;
+     });
+     const rightArrow = page.locator("[data-person-scroll='right']");
+     const leftArrow = page.locator("[data-person-scroll='left']");
+     const arrowsAvailable = await page.evaluate(() => matchMedia("(hover: hover) and (pointer: fine)").matches);
+     assert.equal(await rightArrow.isVisible(), arrowsAvailable);
+     if (arrowsAvailable) {
+       const before = await tabs.evaluate(node => node.scrollLeft);
+       await rightArrow.click();
+       assert.ok(await tabs.evaluate(node => node.scrollLeft) > before);
+       assert.equal(await leftArrow.isVisible(), true);
+     }
+     await act(person("zzlast"));
+     for (const tab of ["calendar", "config", "export"]) {
+       await act(main(tab));
+       assert.equal(await pressed.getAttribute("data-calendar"), "calendar.zzlast");
+       // Content height may change the available width after switching views.
+       // Give the resize observer a frame to reveal the selected tab.
+       await page.waitForFunction(() => {
+         const tabs = document.querySelector("steuertage-panel").shadowRoot.querySelector(".person-tabs");
+         const active = tabs.querySelector("[aria-pressed='true']").getBoundingClientRect();
+         const bounds = tabs.getBoundingClientRect();
+         return active.left >= bounds.left - 1 && active.right <= bounds.right + 1;
+       });
+       assert.equal(await fullyVisible("zzlast"), true);
+     }
+     await page.setViewportSize({ width: 320, height: 900 });
+     await page.waitForFunction(() => {
+       const tabs = document.querySelector("steuertage-panel").shadowRoot.querySelector(".person-tabs");
+       const active = tabs.querySelector("[aria-pressed='true']").getBoundingClientRect();
+       const bounds = tabs.getBoundingClientRect();
+       return active.left >= bounds.left - 1 && active.right <= bounds.right + 1;
+     });
+     await page.evaluate(() => window.personNavigation.setCalendars(["extra"]));
+     assert.equal(await tabs.count(), 0);
+     assert.equal(await backup.isVisible(), true);
+     await page.waitForFunction(() => window.personNavigation.exportState().selected === "calendar.extra");
+     await act(main("config"));
+     assert.equal(await page.locator("[data-profile-id]").getAttribute("data-profile-id"), "calendar.extra");
+     await act(main("calendar"));
+     assert.equal(await image.count(), 1);
+     assert.equal(await tabs.count(), 0);
+     await page.evaluate(() => window.personNavigation.setCalendars([]));
+     assert.equal(await avatar.count(), 0);
+     await act(main("config"));
+     assert.equal(await page.locator("[data-profile-id]").count(), 0);
+     assert.equal(await tabs.count(), 0);
+     await act(main("export"));
+     assert.equal(await backup.isVisible(), true);
+     assert.equal(await page.locator("[data-download]").count(), 0);
+   }
    await page.close();
   }
  } finally {await browser.close();}

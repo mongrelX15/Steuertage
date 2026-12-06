@@ -1,5 +1,13 @@
 # Änderungsprotokoll
 
+## 1.1.1
+
+- Drei Kontraststufen passen die Oberfläche an helle, dunkle und transparente Home-Assistant-Themes an. Die Einstellung wird pro Benutzer gespeichert und lässt sich per Maus, Touch oder Tastatur ändern.
+- Die Personenauswahl bleibt beim Wechsel zwischen Kalender, Konfiguration und Daten & Export erhalten. Beim Personenwechsel bleiben die Auswertungskarten sichtbar. Der Export wartet auf die Daten der ausgewählten Person.
+- Monatsstatistik und Bereichsauswahl behalten auch bei hohem Kontrast ihre vertraute Anordnung. Der mobile Header bietet mehr Abstand zwischen Menü, Logo und Titel.
+- Der Erkennungsdialog erklärt Homeoffice-Methoden, reguläre Arbeitstage, Mischtage und manuelle Korrekturen auf Deutsch und Englisch. Die Dialoge haben deckende Hintergründe und konsistente Schließen-Schaltflächen.
+- Ein Klick oder Tipp auf das Steuertage-Logo zeigt Berta. Die Animation berücksichtigt die Einstellung für reduzierte Bewegung.
+
 ## 1.1.0
 
 Steuertage 1.1.0 erweitert die automatische Erfassung von Arbeitsstätte und Homeoffice und führt das überarbeitete Arbeitsprofil ein.

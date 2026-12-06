@@ -2,23 +2,66 @@ const panelAsset = new URL(import.meta.url);
 const FRONTEND_VERSION = panelAsset.searchParams.get("version");
 const PANEL_COMPONENT = panelAsset.pathname.match(/\/steuertage_frontend\/([a-f0-9]{16})\//)?.[1];
 
+const CONTRAST_LEVELS = ["standard", "enhanced", "high"];
+
+function mixColor(from, to, amount) {
+  return from.map((channel, index) => channel + (to[index] - channel) * amount);
+}
+
+function luminance(color) {
+  const linear = color.map(channel => {
+    const value = channel / 255;
+    return value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4;
+  });
+  return linear[0] * .2126 + linear[1] * .7152 + linear[2] * .0722;
+}
+
+function contrastRatio(a, b) {
+  return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+}
+
+function readableColor(color, surfaces, minimum = 4.5, lighten = false) {
+  const backgrounds = surfaces.map(luminance);
+  const score = candidate => Math.min(...backgrounds.map(value => contrastRatio(value, luminance(candidate))));
+  let best = color;
+  let bestScore = score(color);
+  if (bestScore >= minimum) return color;
+  const endpoints = lighten ? [[255, 255, 255]] : [[0, 0, 0], [255, 255, 255]];
+  for (let step = 1; step <= 40; step++) {
+    for (const endpoint of endpoints) {
+      const candidate = mixColor(color, endpoint, step / 40).map(Math.round);
+      const ratio = score(candidate);
+      if (ratio >= minimum) return candidate;
+      if (ratio > bestScore) { best = candidate; bestScore = ratio; }
+    }
+  }
+  return best;
+}
+
 const TRACKING_STATUS_LABEL = "Erkennung läuft – bitte warten";
+
+// Berta's artwork and clock/smile poses match the project website.
+const BERTA_CLOCK = [[127,101,127,110,127,119], [127,119,127,128,127,137], [127,137,140,146,153,155]];
+const BERTA_SMILE = [[108,118,108,124,108,130], [146,118,146,124,146,130], [109,146,127,172,145,146]];
+const BERTA_MARKUP = `<svg viewBox="0 -3 256 260" aria-hidden="true">
+        <g class="mascot-body">
+          <g fill="#19181a" stroke="#fff" stroke-width="6.5" stroke-linejoin="round">
+            <path d="M64 61V45Q64 8 99 8h56q36 0 36 37v16h-27V44q0-6-7-6H99q-8 0-8 7v16Z"/>
+            <rect x="7" y="106" width="240" height="137" rx="33"/>
+            <path d="M58 142H42Q3 142 3 107V96Q3 58 45 58h164q43 0 43 38v11q0 34-40 35h-18"/>
+          </g>
+          <circle cx="127" cy="137" r="58" fill="#ffc400"/>
+          <g data-face fill="none" stroke="#19181a" stroke-linecap="round" stroke-linejoin="round"><path/><path/><path/></g>
+          <path d="M175 201l14 15 33-32" fill="none" stroke="#ffb400" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
+        </g>
+</svg>`;
 
 class SteuertagePanel extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
     this._fullDayTimelines = new Set();
-    this._personProfileOpen = new Map();
-    this.shadowRoot.addEventListener("click", event => {
-      const summary = event.target.closest?.("summary[data-profile-toggle]");
-      if (!summary) return;
-      event.preventDefault();
-      if (event.target.closest("[data-edit-person]")) return;
-      const profile = summary.parentElement;
-      profile.open = !profile.open;
-      this._personProfileOpen.set(profile.dataset.profileId, profile.open);
-    });
+    this._personTabsObserver = new ResizeObserver(() => this._syncPersonTabs(true));
     this._timelineAxes = new Set();
     this._timelineResizeObserver = new ResizeObserver((entries) => {
       for (const { target, contentRect } of entries) this._drawTimelineAxis(target, contentRect.width);
@@ -28,7 +71,6 @@ class SteuertagePanel extends HTMLElement {
     this._month = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
     this._calendarEntityId = null;
     this._activeUserId = null;
-    this._calendarInitialized = false;
     this._calendarSignature = "";
     this._reachabilitySignature = "";
     this._hasReceivedHass = false;
@@ -71,6 +113,7 @@ class SteuertagePanel extends HTMLElement {
   set hass(hass) {
     const previousWorkdays = this._hass ? [...this._regularWorkdays()].sort().join() : null;
     this._hass = hass;
+    this._loadAppearance();
     this._applyHomeAssistantTheme();
     const activeUserId = hass?.user?.id || null;
     const userChanged = activeUserId !== this._activeUserId;
@@ -81,6 +124,7 @@ class SteuertagePanel extends HTMLElement {
       item.entity_id,
       item.attributes.worklog_person_entity,
       item.attributes.worklog_person_name,
+      this._personPicture(item),
       item.attributes.worklog_user_id,
       item.attributes.worklog_homeoffice_enabled,
       item.attributes.worklog_homeoffice_method,
@@ -114,33 +158,18 @@ class SteuertagePanel extends HTMLElement {
     let selectionChanged = false;
 
     if (userChanged && this._hasReceivedHass) {
-      const calendar = this._preferredCalendarEntity(calendars);
-      this._calendarEntityId = calendar?.entity_id || null;
-      this._calendarInitialized = true;
-      this._historicalSites = null;
-      this._historicalRequest = null;
-      this._historicalStatus = "";
-      this._loadedCalendarYear = "";
-      this._events = [];
-      this._exportEvents = null;
-      this._exportKey = "";
-      this._clearDateSelection();
+      this._setCalendarSelection(this._preferredCalendarEntity(calendars)?.entity_id ?? null);
       selectionChanged = true;
-    } else if (!this._calendarInitialized && calendars.length) {
-      const calendar = this._calendarEntity();
-      this._calendarEntityId = calendar?.entity_id || null;
-      this._calendarInitialized = true;
-      this._loadedCalendarYear = "";
-      this._events = [];
+    } else if (this._calendarEntityId && !calendars.some(item => item.entity_id === this._calendarEntityId)) {
+      const remaining = this._preferredCalendarEntity(calendars) ?? calendars[0];
+      this._setCalendarSelection(remaining?.entity_id ?? null);
       selectionChanged = true;
-    } else if (
-      this._calendarEntityId &&
-      !calendars.some((item) => item.entity_id === this._calendarEntityId)
-    ) {
-      this._calendarEntityId = null;
-      this._loadedCalendarYear = "";
-      this._events = [];
-      selectionChanged = true;
+    } else if (!this._calendarEntityId) {
+      const preferred = this._preferredCalendarEntity(calendars);
+      if (preferred) {
+        this._setCalendarSelection(preferred.entity_id);
+        selectionChanged = true;
+      }
     }
 
     this._calendarSignature = signature;
@@ -189,7 +218,7 @@ class SteuertagePanel extends HTMLElement {
 
   _applyHomeAssistantTheme() {
     const tokens = [
-      "--primary-color", "--accent-color", "--lovelace-background", "--primary-background-color",
+      "--primary-color", "--accent-color", "--app-header-background-color", "--lovelace-background", "--primary-background-color",
       "--secondary-background-color", "--card-background-color", "--ha-card-background",
       "--primary-text-color", "--secondary-text-color", "--text-primary-color",
       "--divider-color", "--state-icon-color", "--info-color", "--success-color",
@@ -234,17 +263,265 @@ class SteuertagePanel extends HTMLElement {
     const value = (name, fallbackValue) => applied.get(name) || fallbackValue;
     applied.set("--steuertage-page-background", value("--lovelace-background", value("--primary-background-color", fallback.page)));
     applied.set("--steuertage-card-background", value("--ha-card-background", value("--card-background-color", fallback.card)));
+    applied.set("--steuertage-dialog-base", fallback.card);
     applied.set("--steuertage-text", value("--primary-text-color", fallback.text));
     applied.set("--steuertage-muted", value("--secondary-text-color", fallback.muted));
     applied.set("--steuertage-divider", value("--divider-color", fallback.divider));
 
+    const previousContrast = this._contrastColors;
+    this._applyContrast(applied, fallback, isDark);
     for (const name of this._haThemeVariables) {
       if (!applied.has(name)) this.style.removeProperty(name);
     }
     for (const [name, val] of applied) this.style.setProperty(name, val);
     this._haThemeVariables = new Set(applied.keys());
     this.style.colorScheme = isDark ? "dark" : "light";
+    if (previousContrast !== this._contrastColors) this._syncEnhancedInk();
   }
+  _applyContrast(applied, fallback, isDark) {
+    const mode = this._appearance?.mode ?? "standard";
+    this.toggleAttribute("data-high-contrast", mode === "high");
+    this.toggleAttribute("data-dark-enhanced", isDark && mode === "enhanced");
+    const inputs = [
+      mode, applied.get("--primary-color"), applied.get("--primary-background-color"),
+      applied.get("--steuertage-page-background"), applied.get("--steuertage-card-background"),
+      applied.get("--secondary-background-color"), applied.get("--steuertage-muted"),
+      fallback.page, fallback.card, fallback.text,
+      applied.get("--steuertage-text"), applied.get("--steuertage-divider"),
+      applied.get("--app-header-background-color"), applied.get("--card-background-color"),
+      applied.get("--info-color"), applied.get("--success-color"), applied.get("--warning-color"), applied.get("--error-color"),
+    ];
+    const key = JSON.stringify([isDark, inputs, inputs.some(value => value?.includes("var(")) ? [...applied] : null]);
+    if (this._contrastColors?.key === key) {
+      for (const [name, value] of this._contrastColors.values) applied.set(name, value);
+      return;
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) return;
+    let probe;
+    const sample = color => {
+      if (!color || !CSS.supports("color", color)) return [0, 0, 0, 0];
+      if (color.includes("var(")) {
+        if (!probe) {
+          probe = document.createElement("span");
+          probe.hidden = true;
+          for (const [name, value] of applied) probe.style.setProperty(name, value);
+          this.shadowRoot.append(probe);
+        }
+        probe.style.color = color;
+        color = getComputedStyle(probe).color;
+      }
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = "transparent";
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+      return [...context.getImageData(0, 0, 1, 1).data];
+    };
+    const resolve = (color, behind) => {
+      const [r, g, b, alpha] = sample(color);
+      return mixColor(behind, [r, g, b], alpha / 255);
+    };
+    const rgb = color => "rgb(" + color.map(Math.round).join(", ") + ")";
+    const base = resolve(fallback.page, [0, 0, 0]);
+    const page = resolve(inputs[3], resolve(inputs[2], base));
+    const card = resolve(inputs[4], page);
+    const secondary = resolve(inputs[5], card);
+    const accent = resolve(inputs[1], resolve(fallback.text, base));
+    const black = [0, 0, 0], white = [255, 255, 255];
+    const buttonText = contrastRatio(luminance(accent), 0) >= contrastRatio(luminance(accent), 1) ? black : white;
+    const values = new Map([["--steuertage-contrast-button-text", rgb(buttonText)]]);
+    // A dark mode flag alone does not establish whether the actual surfaces are dark.
+    const darkSurface = background => isDark && luminance(background) <= .179;
+    const accentOn = background => rgb(readableColor(accent, [background], 4.5, darkSurface(background)));
+    if (mode !== "standard" && !(isDark && mode === "enhanced")) {
+      const backgrounds = [page, card, secondary];
+      values.set("--steuertage-accent-text", rgb(readableColor(accent, backgrounds, 4.5, backgrounds.every(darkSurface))));
+    }
+    const dialog = resolve(inputs[4], resolve(fallback.card, base));
+    if (mode === "high") {
+      const primary = resolve(inputs[10], resolve(fallback.text, base));
+      const muted = resolve(inputs[6], primary);
+      const divider = resolve(inputs[11], card);
+      const nativeCard = sample(inputs[4]);
+      const nativeControl = sample(inputs[13] || inputs[4]);
+      const nativeSecondary = sample(inputs[5]);
+      // Keep the tint before compositing: a small theme alpha must not erase the hue.
+      const surface = (source, parent, depth) => {
+        const [r, g, b, alpha] = source;
+        if (alpha) {
+          const tint = [r, g, b];
+          const coverage = alpha / 255;
+          // Flatten a bright glass tint over its dark base without turning it into a light card.
+          const minimum = darkSurface(parent) && luminance(tint) > luminance(parent) + .12 ? .22 : .82;
+          return mixColor(parent, tint, Math.max(minimum, coverage));
+        }
+        return mixColor(parent, readableColor(primary, [parent]), depth);
+      };
+      const main = surface(nativeCard, page, .035);
+      const navigation = surface(nativeSecondary, page, .075);
+      const header = surface(inputs[12] ? sample(inputs[12]) : nativeCard, page, .02);
+      const nested = surface(nativeSecondary, main, .055);
+      const control = surface(nativeControl, nested, .08);
+      const field = surface(nativeControl, main, .12);
+      const day = surface(nativeControl, main, .025);
+      const layers = { page, header, navigation, card: main, nested, control, field, day, dialog };
+      for (const [layer, color] of Object.entries(layers)) {
+        const background = color.map(Math.round);
+        const prefix = "--steuertage-high-" + layer;
+        values.set(prefix + "-background", rgb(background));
+        values.set(prefix + "-text", rgb(readableColor(primary, [background])));
+        values.set(prefix + "-muted", rgb(readableColor(muted, [background])));
+        values.set(prefix + "-accent", accentOn(background));
+        const border = darkSurface(background)
+          ? mixColor(background, readableColor(divider, [background], 2), .8)
+          : readableColor(divider, [background], 3);
+        values.set(prefix + "-divider", rgb(border));
+      }
+      const semantic = [
+        ["office", inputs[14] || "#039be5"], ["home", inputs[15] || "#43a047"],
+        ["vacation", inputs[16] || "#fbc02d"], ["error", inputs[17] || "#db4437"],
+        ["business", "#943875"], ["tracking", "#8b5cf6"],
+      ];
+      for (const [name, color] of semantic) {
+        const background = resolve(color, day).map(Math.round);
+        values.set("--steuertage-high-day-" + name, rgb(readableColor(primary, [background])));
+      }
+      values.set("--steuertage-high-status-ok", rgb(readableColor(resolve(semantic[1][1], nested), [nested])));
+      values.set("--steuertage-high-status-warning", rgb(readableColor(resolve(semantic[3][1], nested), [nested])));
+    }
+    probe?.remove();
+    this._contrastColors = { key, values };
+    for (const [name, value] of values) applied.set(name, value);
+  }
+
+  _clearEnhancedInk() {
+    this.removeAttribute("data-enhanced-ink-ready");
+    for (const node of this.shadowRoot.querySelectorAll("[data-enhanced-ink]")) {
+      node.removeAttribute("data-enhanced-ink");
+      node.style.removeProperty("--steuertage-enhanced-ink");
+      if (!node.style.length) node.removeAttribute("style");
+    }
+  }
+
+  _syncEnhancedInk() {
+    this.removeAttribute("data-enhanced-ink-ready");
+    if (!this.hasAttribute("data-dark-enhanced")) return;
+    const root = this.shadowRoot;
+    const nodes = root.querySelectorAll([
+      ".eyebrow", ".tabs button.active", ".person-tab[aria-pressed='true']", ".text-button",
+      ".restore-progress", ".config-title a", ".config-info-links a", ".config-view .muted a",
+      ".weekday.range-weekday.active", ".regular-workday.active",
+    ].join(","));
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) return;
+    const colors = new Map();
+    const sample = color => {
+      if (!colors.has(color)) {
+        context.clearRect(0, 0, 1, 1);
+        context.fillStyle = "transparent";
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        colors.set(color, [...context.getImageData(0, 0, 1, 1).data]);
+      }
+      return colors.get(color);
+    };
+    const backgrounds = new Map();
+    const composite = (front, back) => {
+      const alpha = front[3] / 255;
+      const weight = back[3] / 255 * (1 - alpha);
+      const total = alpha + weight;
+      if (!total) return [0, 0, 0, 0];
+      return [
+        ...front.slice(0, 3).map((value, i) => (value * alpha + back[i] * weight) / total),
+        total * 255,
+      ];
+    };
+    const backgroundBehind = node => {
+      if (!node) return null;
+      if (backgrounds.has(node)) return backgrounds.get(node);
+      const style = getComputedStyle(node);
+      let color = sample(style.backgroundColor);
+      if (style.backgroundImage !== "none") {
+        // Browsers serialize the uniform dialog fill as a two-stop gradient.
+        const uniform = /^linear-gradient\((rgba?\([^)]*\)), \1\)$/.exec(style.backgroundImage);
+        color = uniform ? composite(sample(uniform[1]), color) : null;
+      }
+      if (color && Number(style.opacity) !== 1) color = null;
+      if (color && color[3] < 255) {
+        const parent = backgroundBehind(node.parentElement || node.getRootNode().host);
+        color = parent ? composite(color, parent) : null;
+      }
+      backgrounds.set(node, color);
+      return color;
+    };
+    const changes = [];
+    for (const node of nodes) {
+      if (!node.getClientRects().length) continue;
+      const background = backgroundBehind(node);
+      if (!background) continue;
+      const original = sample(getComputedStyle(node).color);
+      const backdrop = luminance(background.slice(0, 3));
+      const ratio = color => contrastRatio(luminance(composite(color, background).slice(0, 3)), backdrop);
+      const originalRatio = ratio(original);
+      if (originalRatio >= 4.5) continue;
+      const candidate = readableColor(original.slice(0, 3), [background.slice(0, 3)], 4.5, backdrop <= .179);
+      if (ratio([...candidate, 255]) > originalRatio) changes.push([node, candidate]);
+    }
+    this._clearEnhancedInk();
+    for (const [node, color] of changes) {
+      node.style.setProperty("--steuertage-enhanced-ink", "rgb(" + color.join(", ") + ")");
+      node.setAttribute("data-enhanced-ink", "");
+    }
+    this.setAttribute("data-enhanced-ink-ready", "");
+  }
+
+  _loadAppearance() {
+    const user = this._hass?.user?.id;
+    const connection = this._hass?.connection;
+    if (!user || !connection || !(FRONTEND_VERSION || this._panel?.config?.version)) return;
+    if (this._appearance?.user === user && this._appearance.connection === connection) return;
+    const state = { user, connection, mode: "standard", pending: true };
+    this._appearance = state;
+    const update = (result, failed = false) => {
+      if (this._appearance !== state) return;
+      state.mode = CONTRAST_LEVELS.includes(result?.contrast) ? result.contrast : "standard";
+      state.pending = false;
+      state.error = failed;
+      this._applyHomeAssistantTheme();
+      this._render();
+    };
+    connection.sendMessagePromise({ type: "steuertage/appearance" }).then(
+      result => update(result), () => update(null, true));
+  }
+
+  async _setAppearance(mode) {
+    const state = this._appearance;
+    if (!state || state.pending || state.saving || state.mode === mode || !CONTRAST_LEVELS.includes(mode)) return;
+    const previous = state.mode;
+    state.mode = mode;
+    state.saving = true;
+    state.error = false;
+    this._applyHomeAssistantTheme();
+    this._render();
+    try {
+      const result = await state.connection.sendMessagePromise({ type: "steuertage/appearance", contrast: mode });
+      state.mode = CONTRAST_LEVELS.includes(result?.contrast) ? result.contrast : "standard";
+    } catch {
+      state.mode = previous;
+      state.error = true;
+    } finally {
+      state.saving = false;
+      if (state === this._appearance) {
+        this._applyHomeAssistantTheme();
+        this._render();
+      }
+    }
+  }
+
   set narrow(value) {
     this._narrow = value;
     this._render();
@@ -252,6 +529,7 @@ class SteuertagePanel extends HTMLElement {
 
   set panel(value) {
     this._panel = value;
+    this._loadAppearance();
     this._render();
   }
 
@@ -281,6 +559,68 @@ class SteuertagePanel extends HTMLElement {
     const calendars = this._calendarEntities();
     return calendars.find((item) => item.entity_id === this._calendarEntityId) ||
       this._preferredCalendarEntity(calendars);
+  }
+
+  _setCalendarSelection(id) {
+    this._calendarEntityId = id;
+    this._calendarRequest = null;
+    this._loadedCalendarYear = "";
+    this._events = [];
+    this._calendarYearTotals = null;
+    this._exportRequest = null;
+    this._exportKey = "";
+    this._exportEvents = null;
+    this._refreshingExport = false;
+    this._historicalSites = null;
+    this._historicalRequest = null;
+    this._historicalStatus = "";
+    this._clearDateSelection();
+  }
+
+  _personTabsMarkup(calendars) {
+    if (calendars.length < 2) return "";
+    const preferred = this._preferredCalendarEntity(calendars);
+    const locale = this._hass?.locale?.language || "de-DE";
+    const ordered = [...calendars].sort((a, b) => {
+      if (a === preferred) return -1;
+      if (b === preferred) return 1;
+      return this._calendarLabel(a).localeCompare(this._calendarLabel(b), locale);
+    });
+    const label = this._settingsText("Person auswählen", "Select person");
+    const arrow = (direction, text, glyph) => "<button type='button' class='person-tabs-arrow' data-person-scroll='" +
+      direction + "' aria-label='" + text + "'>" + glyph + "</button>";
+    return "<div class='person-navigation'>" +
+      arrow("left", this._settingsText("Weitere Personen links", "More people to the left"), "‹") +
+      "<div class='person-tabs' role='group' aria-label='" + label + "'>" + ordered.map(item =>
+      "<button type='button' class='person-tab' data-calendar='" + item.entity_id + "' aria-pressed='" +
+      (item.entity_id === this._calendarEntityId) + "'>" + this._escape(this._calendarLabel(item)) + "</button>"
+    ).join("") + "</div>" +
+      arrow("right", this._settingsText("Weitere Personen rechts", "More people to the right"), "›") +
+      "</div>";
+  }
+
+  _syncPersonTabs(reveal = false) {
+    const navigation = this._personNavigation;
+    if (!navigation) return;
+    const tabs = navigation.querySelector(".person-tabs");
+    navigation.toggleAttribute("data-overflow", tabs.scrollWidth > navigation.clientWidth + 1);
+    if (reveal) {
+      const active = tabs.querySelector("[aria-pressed='true']")?.getBoundingClientRect();
+      const bounds = tabs.getBoundingClientRect();
+      if (active && (active.left < bounds.left || active.right > bounds.right)) {
+        const offset = active.left < bounds.left || active.width > tabs.clientWidth
+          ? active.left - bounds.left : active.right - bounds.right;
+        tabs.scrollBy({ left: offset, behavior: "instant" });
+      }
+    }
+    navigation.toggleAttribute("data-scroll-left", tabs.scrollLeft > 1);
+    navigation.toggleAttribute("data-scroll-right", tabs.scrollLeft < tabs.scrollWidth - tabs.clientWidth - 1);
+  }
+
+  _viewHeader(eyebrow, title, description = "", detail = "") {
+    return "<header class='view-header'><div><span class='eyebrow'>" + this._escape(eyebrow) +
+      "</span><h2>" + this._escape(title) + "</h2>" +
+      (description ? "<p>" + this._escape(description) + "</p>" : "") + "</div>" + detail + "</header>";
   }
 
   _homeOfficeEnabled(calendar = this._calendarEntity()) {
@@ -1097,6 +1437,12 @@ class SteuertagePanel extends HTMLElement {
     }
   }
 
+  _bindDialogClose(dialog, close) {
+    dialog.addEventListener("click", event => {
+      if (event.target.closest(".dialog-close-header > .dialog-close-button")) close();
+    });
+  }
+
   _renderDialog(opener, markup, bindContent, onOpen) {
     const cached = this._dialogs.get(opener);
     let dialog = cached?.dialog;
@@ -1107,7 +1453,18 @@ class SteuertagePanel extends HTMLElement {
       if (dialog) {
         const strategy = dialog.querySelector("input[name='restore-strategy']:checked")?.value;
         const scrollTop = dialog.scrollTop;
-        dialog.replaceChildren(...updated.childNodes);
+        const content = dialog.firstElementChild;
+        const nextContent = updated.firstElementChild;
+        const header = content.firstElementChild;
+        const nextHeader = nextContent.firstElementChild;
+        // A backup response can arrive between pointerdown and click. Keep the
+        // close button connected while replacing the body and its event handlers.
+        if (header.isEqualNode(nextHeader)) {
+          while (header.nextSibling) header.nextSibling.remove();
+          content.append(...Array.from(nextContent.childNodes).filter(node => node !== nextHeader));
+        } else {
+          dialog.replaceChildren(...updated.childNodes);
+        }
         dialog.scrollTop = scrollTop;
         if (strategy) {
           dialog.querySelectorAll("input[name='restore-strategy']").forEach((input) => {
@@ -1118,8 +1475,9 @@ class SteuertagePanel extends HTMLElement {
         dialog = updated;
         // Keep native modal elements mounted while the main view rerenders.
         this.shadowRoot.appendChild(dialog);
-        dialog.addEventListener("click", (event) => {
-          if (event.target === dialog || event.target.closest(".dialog-close-button")) dialog.close();
+        this._bindDialogClose(dialog, () => dialog.close());
+        dialog.addEventListener("click", event => {
+          if (event.target === dialog) dialog.close();
         });
         dialog.addEventListener("close", () => {
           if (!dialog.open) this.shadowRoot.querySelector(opener)?.focus();
@@ -1130,6 +1488,7 @@ class SteuertagePanel extends HTMLElement {
     }
     this._view.querySelector(opener)?.addEventListener("click", () => {
       dialog.showModal();
+      this._syncEnhancedInk();
       onOpen?.();
     }, {
       signal: this._viewListeners.signal,
@@ -1152,55 +1511,43 @@ class SteuertagePanel extends HTMLElement {
   }
 
   _configInfoMarkup() {
-    const calendar = this._calendarEntity();
-    const attributes = calendar?.attributes || {};
-    const threshold = Number(attributes.worklog_threshold_hours ??
-      (attributes.worklog_threshold_minutes != null ? attributes.worklog_threshold_minutes / 60 : 2));
-    const thresholdLabel = threshold.toLocaleString(this._hass?.locale?.language || "de-DE");
     const t = (de, en) => this._settingsText(de, en);
-    const duration = thresholdLabel + (threshold === 1 ? t(" Stunde", " hour") : t(" Stunden", " hours"));
-    const method = calendar ? this._configuredHomeofficeMethod(calendar) : null;
-    const homeoffice = {
-      disabled: t("Für diese Person ausgeschaltet.", "Disabled for this person."),
-      legacy: t("Die Zeit zählt, solange der hinterlegte Binärsensor eingeschaltet ist.",
-        "Time counts while the configured binary sensor is on."),
-      reachability: t("Die Person muss zu Hause und mindestens ein Arbeitsrechner erreichbar sein.",
-        "The person must be at home and at least one work computer must be reachable."),
-      combined: t("Die Person muss zu Hause, mindestens ein Arbeitsrechner erreichbar und der Arbeitsstatus aktiv sein.",
-        "The person must be at home, at least one work computer reachable and work status active."),
-      signal: t("Die Person muss zu Hause und der Arbeitsstatus aktiv sein.",
-        "The person must be at home and work status active."),
-    }[method] || t("Die Voraussetzungen hängen von der gewählten Erkennungsmethode ab.",
-      "Requirements depend on the selected detection method.");
     const title = t("So funktioniert die automatische Erkennung", "How automatic detection works");
     const info = (label, content) => "<li><b>" + label + "</b> " + content + "</li>";
     const explained = [
-      info(t("Arbeitsstätte:", "Workplace:"), t(
-        "Aufenthalte in Arbeitszonen werden pro Tag addiert. Überschneidungen zählen einmal. Mit Arbeitskalender zählt nur die Zeit während passender Termine, auch ganztägiger.",
-        "Time in workplace zones is added up per day. Overlaps count once. With a work calendar, only time during matching events counts, including all-day events.")),
-      info(t("Homeoffice:", "Home office:"), homeoffice),
-      info(t("Mindestdauer:", "Minimum duration:"), t(
-        "Arbeitsstätte und Homeoffice zählen getrennt. Im Arbeitsprofil lässt sich die Mindestdauer je Person einstellen.",
-        "Workplace and home office time count separately. Set the minimum per person in Work profile.") +
-        " <b>" + this._escape(duration) + "</b>"),
-      ...(method !== "disabled" ? [info(t("Mischtag:", "Mixed day:"), t(
-        "Sind beide Arbeitsorte erfasst und einer erreicht die Mindestdauer, zählt der Ort mit der längeren Dauer. Bei Gleichstand zählt die Arbeitsstätte.",
-        "If both locations were recorded and one meets the minimum, the longer one counts. Ties count as workplace days."))] : []),
-      info(t("Kalender:", "Calendar:"), t(
-        "Laufende Erkennung und Prüftage werden markiert. Du kannst Tage einzeln oder gebündelt bearbeiten und Änderungen rückgängig machen.",
-        "Ongoing detection and days to review are marked. Edit days individually or together, and undo changes as needed.")),
+      info(t("Arbeitsstätte", "Workplace"), t(
+        "Aufenthalte an konfigurierten Arbeitsstätten werden pro Kalendertag addiert. Überschneidungen zählen einmal. Mit Arbeitskalender zählt nur die Zeit während passender Termine, auch ganztägiger.",
+        "Time at configured workplaces is added up per day. Overlaps count once. With a work calendar, only time during matching events counts, including all-day events.")),
+      info(t("Homeoffice", "Home office"), t(
+        "Die Person muss zu Hause sein. Je nach Methode zählen Rechnererreichbarkeit, Arbeitsstatus oder beides zusammen. Bei mehreren Arbeitsrechnern zählen Überschneidungen nur einmal. Ältere Profile können weiterhin einen Binärsensor nutzen.",
+        "The person must be at home. Depending on the method, computer reachability, work status, or both are required. Overlaps across multiple computers count once. Older profiles may still use a binary sensor.")),
+      info(t("Reguläre Arbeitstage", "Regular workdays"), t(
+        "Die automatische Erkennung erfolgt an den im Arbeitsprofil festgelegten Arbeitstagen. Eine manuelle Erfassung ist jederzeit möglich.",
+        "Automatic detection runs on the workdays configured in the work profile. You can record days manually at any time.")),
+      info(t("Mindestdauer", "Minimum duration"), t(
+        "Arbeitsstätte und Homeoffice werden zeitlich getrennt betrachtet. Die Mindestdauer lässt sich pro Person einstellen.",
+        "Workplace and home office time are tracked separately. The minimum duration can be set for each person.")),
+      info(t("Mischtage", "Mixed days"), t(
+        "Werden beide Arbeitsorte erkannt und erreicht mindestens einer die Mindestdauer, entscheidet die längere erfasste Dauer. Bei Gleichstand hat die Arbeitsstätte Vorrang.",
+        "If both work locations are detected and at least one meets the minimum duration, the longer recorded duration determines the assignment. Ties count as workplace days.")),
+      info(t("Manuelle Erfassung", "Manual entry"), t(
+        "Du kannst Tage einzeln oder gebündelt bearbeiten und Änderungen rückgängig machen. Manuelle Einträge haben Vorrang. Die automatische Zuordnung kann wiederhergestellt werden.",
+        "You can edit days individually or together and undo changes. Manual entries take precedence. You can restore the automatic assignment.")),
+      info(t("Erkennungsstatus", "Detection status"), t(
+        "Laufende Erkennungen und Prüftage werden im Kalender gekennzeichnet. Im Arbeitsprofil siehst du die aktuellen Voraussetzungen und den Fortschritt.",
+        "Ongoing detection and days to review are marked in the calendar. The work profile shows the current requirements and progress.")),
     ].join("");
     const support = /^en(?:-|$)/i.test(this._hass?.locale?.language || "")
       ? ["Support the project", "You can voluntarily contribute to the continued development of Steuertage. All features remain free."]
       : ["Projekt unterstützen", "Du kannst die Weiterentwicklung von Steuertage freiwillig finanziell unterstützen. Alle Funktionen bleiben kostenlos."];
     return "<dialog class='config-info-dialog' data-config-info-dialog aria-label='" + title +
-      "'><div class='config-info-dialog-content'><header class='config-info-header'><div><span class='eyebrow'>" +
-      t("ERKENNUNG", "DETECTION") + "</span><h3>" + title +
+      "'><div class='config-info-dialog-content'><header class='config-info-header dialog-close-header'><div><span class='eyebrow'>" +
+      t("ERKENNUNG", "DETECTION") + "</span><h3 tabindex='-1' autofocus>" + title +
       "</h3></div><button type='button' class='dialog-close-button' data-action='config-info-close' aria-label='" +
-      t("Information schließen", "Close information") + "'><ha-icon icon='mdi:close' aria-hidden='true'></ha-icon></button></header>" +
+      t("Information schließen", "Close information") + "'>×</button></header>" +
       "<section class='info-card explanation-card'><p>" +
-      t("Steuertage erfasst Arbeitszeiten pro Kalendertag. Erkannte Tage siehst du im Kalender und im Export.",
-        "Steuertage records time per calendar day. Detected days appear in the calendar and exports.") +
+      t("Steuertage erfasst deine Arbeitsorte automatisch anhand deines individuellen Arbeitsprofils. Erkannte Arbeitstage werden im Kalender, in der Statistik und im Export berücksichtigt.",
+        "Steuertage detects your work locations automatically using your work profile. Detected workdays are included in the calendar, statistics, and exports.") +
       "</p><ul>" + explained + "</ul></section><nav class='config-info-links' aria-label='" +
       t("Weitere Informationen", "Further information") + "'><a href='https://github.com/mongrelX15/Steuertage' target='_blank' rel='noopener noreferrer'>" +
       t("Repository öffnen", "Open repository") +
@@ -1458,7 +1805,7 @@ class SteuertagePanel extends HTMLElement {
       legacy: t("Die bisherige Erkennung über den eingerichteten Binärsensor wird weiterverwendet.",
         "The configured legacy binary sensor is still used for detection."),
     };
-    dialog.innerHTML = "<div class='config-info-dialog-content'><header class='config-info-header'><h3>" +
+    dialog.innerHTML = "<div class='config-info-dialog-content'><header class='config-info-header dialog-close-header'><h3 tabindex='-1' autofocus>" +
       t("Personeneinstellungen", "Person settings") +
       "</h3><button type='button' class='dialog-close-button' aria-label='" + t("Schließen", "Close") + "'>×</button></header>" +
       "<form class='person-settings-form'>" +
@@ -1473,12 +1820,14 @@ class SteuertagePanel extends HTMLElement {
         weekdayNames.map((name, i) => "<button type='button' class='multi-select-toggle' data-workday='" + i +
           "' aria-pressed='" + days.has(String(i)) + "'>" + name + "</button>").join("") + "</div>" +
         help("Die Automatik erfasst nur ausgewählte Wochentage. Manuelle Einträge sind jederzeit möglich.",
-          "Automatic detection uses the selected weekdays. Manual entries are available on every day.")) +
+          "Automatic detection uses the selected weekdays. Manual entries are available on every day.") +
+        help("Manuell erfasste Urlaubstage werden auch an Wochenenden und gesetzlichen Feiertagen in der Urlaubsstatistik berücksichtigt. Dadurch unterstützt Steuertage unterschiedliche Arbeitszeitmodelle, beispielsweise Schichtarbeit.",
+          "Manually recorded vacation days are also included in the vacation statistics on weekends and public holidays. This allows Steuertage to support different working schedules, including shift work.")) +
       section("Homeoffice", checkbox("homeoffice_enabled", t("Homeoffice erkennen", "Detect home office")) +
         "<div class='person-settings-group' data-homeoffice-fields>" +
+        entityField("home_zone") +
         pickerField("homeoffice_method", detectionLabel, ...initialMethod) +
         "<p class='person-settings-help' data-method-help></p>" +
-        entityField("home_zone") +
         "<div class='person-settings-group' data-reachability-field>" +
         "<div class='person-computers-heading'><strong>" + computerLabel +
         "</strong><span role='status' data-computer-count></span></div>" +
@@ -1739,13 +2088,14 @@ class SteuertagePanel extends HTMLElement {
         if (dialog.open) errorField.focus({ preventScroll: true });
       }
     });
-    dialog.querySelector(".dialog-close-button").addEventListener("click", requestClose);
+    this._bindDialogClose(dialog, requestClose);
     form.querySelector("[data-person-cancel]").addEventListener("click", requestClose);
     discard.querySelector("[data-person-continue]").addEventListener("click", keepEditing);
     discard.querySelector("[data-person-discard-confirm]").addEventListener("click", () => dialog.close());
     dialog.addEventListener("close", () => dialog.remove(), { once: true });
     this.shadowRoot.append(dialog);
     dialog.showModal();
+    this._syncEnhancedInk();
   }
 
   _regularWorkdaysMarkup(calendar) {
@@ -2033,9 +2383,71 @@ class SteuertagePanel extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this._stopBerta();
+    this._personTabsObserver.disconnect();
+    this._personNavigation = null;
     this._timelineResizeObserver.disconnect();
     this._timelineAxes.clear();
     this.shadowRoot.querySelector("[data-person-settings-dialog]")?.close();
+  }
+
+  _activateBerta(host) {
+    if (this._berta) return;
+    host.innerHTML = BERTA_MARKUP;
+    const face = host.querySelector("[data-face]");
+    const paths = [...face.children];
+    const motion = matchMedia("(prefers-reduced-motion: reduce)");
+    const listeners = new AbortController();
+    const state = { host, listeners };
+    this._berta = state;
+
+    const draw = (progress, angle, look = [0, 0]) => {
+      face.setAttribute("transform", "rotate(" + angle + " 127 137)");
+      paths.forEach((path, index) => {
+        const [sx, sy, cx, cy, ex, ey] = BERTA_CLOCK[index].map((value, dimension) =>
+          value + (BERTA_SMILE[index][dimension] - value) * progress + (index < 2 ? look[dimension % 2] : 0));
+        path.setAttribute("d", `M${sx} ${sy}Q${cx} ${cy} ${ex} ${ey}`);
+        path.setAttribute("stroke-width", 13.5 + ((index < 2 ? 9 : 6) - 13.5) * progress);
+      });
+    };
+    const transition = (returning, done) => {
+      cancelAnimationFrame(state.frame);
+      state.smiling = false;
+      const start = performance.now();
+      const step = now => {
+        const time = motion.matches ? 1 : Math.min(1, Math.max(0, (now - start) / 750));
+        const eased = time * time * (3 - 2 * time);
+        draw(returning ? 1 - eased : eased, 360 * eased);
+        if (time < 1) state.frame = requestAnimationFrame(step);
+        else done();
+      };
+      step(start);
+    };
+    const options = { signal: listeners.signal };
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) this._stopBerta();
+    }, options);
+    host.parentElement.addEventListener("pointermove", event => {
+      if (event.pointerType !== "mouse" || motion.matches || !state.smiling) return;
+      const bounds = host.getBoundingClientRect();
+      draw(1, 0, [8 * ((event.clientX - bounds.left) / bounds.width - .5),
+        6 * ((event.clientY - bounds.top) / bounds.height - .5)]);
+    }, options);
+    host.parentElement.addEventListener("pointerleave", () => {
+      if (state.smiling) draw(1, 0);
+    }, options);
+    transition(false, () => { state.smiling = true; });
+    state.timer = setTimeout(() => transition(true, () => this._stopBerta()), 10000);
+  }
+
+  _stopBerta() {
+    const state = this._berta;
+    if (!state) return;
+    clearTimeout(state.timer);
+    cancelAnimationFrame(state.frame);
+    state.listeners.abort();
+    state.host.replaceChildren();
+    this._berta = null;
   }
 
   _syncTimelineAxes() {
@@ -2323,16 +2735,20 @@ class SteuertagePanel extends HTMLElement {
       (hints[diagnostic.issue] ? "<small>" + hints[diagnostic.issue] + "</small>" : "") + "</dd></div>";
   }
 
-  _configMarkup(calendars) {
-    const preferredCalendar = this._preferredCalendarEntity(calendars);
-    const locale = this._hass?.locale?.language || "de-DE";
-    const orderedCalendars = [...calendars].sort((a, b) => {
-      if (a.entity_id === preferredCalendar?.entity_id) return -1;
-      if (b.entity_id === preferredCalendar?.entity_id) return 1;
-      return this._calendarLabel(a).localeCompare(this._calendarLabel(b), locale);
-    });
-    const defaultProfile = preferredCalendar || orderedCalendars.find(calendar => calendar.entity_id === this._calendarEntityId) || orderedCalendars[0];
-    const cards = orderedCalendars.map((calendar) => {
+  _personPicture(calendar) {
+    return this._hass.states[calendar.attributes.worklog_person_entity]?.attributes?.entity_picture;
+  }
+
+  _profileAvatar(calendar) {
+    const picture = this._personPicture(calendar);
+    return typeof picture === "string" && picture
+      ? "<img class='profile-avatar' alt='' src='" + this._escape(picture).replaceAll("'", "&#39;") + "'>"
+      : "<ha-icon class='profile-avatar' icon='mdi:account-circle-outline' aria-hidden='true'></ha-icon>";
+  }
+
+  _configMarkup(calendars, personTabs) {
+    const calendar = this._calendarEntity();
+    const profile = calendar ? (() => {
       const a = calendar.attributes || {};
       const homeofficeEnabled = a.worklog_homeoffice_enabled !== false && a.worklog_homeoffice_enabled !== "false";
       const workCalendar = a.worklog_work_calendar_entity
@@ -2359,36 +2775,129 @@ class SteuertagePanel extends HTMLElement {
         ["Schwellwert", thresholdLabel + " Stunden"]];
       const settings = this._settingsText("Konfiguration", "Configuration");
       const id = a.worklog_entry_id || calendar.entity_id;
-      const open = this._personProfileOpen.get(id) ?? calendar === defaultProfile;
       const issues = this._configIssues(calendar, calendars);
-      const picture = this._hass.states[a.worklog_person_entity]?.attributes?.entity_picture;
-      const avatar = typeof picture === "string" && picture
-        ? "<img class='profile-avatar' alt='' src='" + this._escape(picture).replaceAll("'", "&#39;") + "'>"
-        : "<ha-icon class='profile-avatar' icon='mdi:account-circle-outline' aria-hidden='true'></ha-icon>";
-      return "<details class='config-card' data-profile-id='" + this._escape(id).replaceAll("'", "&#39;") +
-        (open ? "' open>" : "'>") + "<summary class='section-heading config-title' data-profile-toggle>" +
+      const avatar = this._profileAvatar(calendar);
+      return "<article class='config-card' data-profile-id='" + this._escape(id).replaceAll("'", "&#39;") +
+        "'><header class='section-heading config-title'>" +
         avatar + "<span class='profile-identity'><h3>" + this._escape(this._calendarLabel(calendar)) +
         "</h3><span data-profile-status>" + this._configStatusSummary(issues) + "</span></span>" + (this._hass.user?.is_admin
           ? "<button type='button' class='settings-link text-button' data-edit-person='" +
             this._escape(a.worklog_entry_id || "").replaceAll("'", "&#39;") + "'>" +
             this._settingsText("Person bearbeiten", "Edit person") + "</button>" : "") +
-        "<ha-icon class='profile-chevron' icon='mdi:chevron-down' aria-hidden='true'></ha-icon></summary>" +
+        "</header>" +
         "<div class='profile-body'>" +
         "<section class='person-configuration' aria-label='" + settings + "'><h4>" + settings + "</h4><dl>" +
         rows.map(([k,v]) => "<div><dt>" + k + "</dt><dd>" + this._escape(v || "Nicht eingerichtet") + "</dd></div>").join("") +
         this._regularWorkdaysMarkup(calendar) + "</dl>" +
         this._configFeedbackMarkup(calendar, calendars, issues) +
         (!(a.worklog_office_zone_entities?.length || a.worklog_office_zone_entity) ? "<p class='muted'>Keine Arbeitszone hinterlegt: Bürotage werden nicht automatisch erkannt.</p>" : "") +
-        "</section>" + this._personDetectionMarkup(calendar) + "</div></details>";
-    }).join("");
-    return "<ha-card class='config-view'><header class='view-header'><div><h2>" +
-      this._settingsText("Arbeitsprofil", "Work profile") +
-      "</h2></div><span class='header-badge'>" + calendars.length + " " +
-      (calendars.length === 1 ? this._settingsText("Person", "Person") : this._settingsText("Personen", "People")) +
-      "</span></header>" + (cards || "<p>" +
-        this._settingsText("Richte zuerst eine Person über Einstellungen → Geräte &amp; Dienste → Integration hinzufügen → Steuertage ein.",
-          "Set up a person under Settings → Devices &amp; services → Add integration → Steuertage.") + "</p>") + "</ha-card>";
+        "</section>" + this._personDetectionMarkup(calendar) + "</div></article>";
+    })() : "";
+    const t = (de, en) => this._settingsText(de, en);
+    const badge = "<span class='header-badge'>" + calendars.length + " " +
+      (calendars.length === 1 ? t("Person", "Person") : t("Personen", "People")) + "</span>";
+    const manage = this._hass.user?.is_admin
+      ? "<p class='muted'><a href='/config/integrations'>" +
+        t("Personen in Geräte &amp; Dienste hinzufügen oder entfernen",
+          "Add or remove people in Devices &amp; services") + "</a></p>"
+      : "";
+    const prompt = calendars.length
+      ? t("Wähle eine Person aus, um ihr Arbeitsprofil anzuzeigen.", "Select a person to view their work profile.")
+      : t("Richte zuerst eine Person über Einstellungen → Geräte &amp; Dienste → Integration hinzufügen → Steuertage ein.",
+          "Set up a person under Settings → Devices &amp; services → Add integration → Steuertage.");
+    return "<ha-card class='config-view'>" +
+      this._viewHeader(t("PERSONEN & EINSTELLUNGEN", "PEOPLE & SETTINGS"), t("Konfiguration", "Configuration"),
+        t("Personen verwalten, individuelle Arbeitsprofile konfigurieren und die automatische Erkennung überprüfen.",
+          "Manage people, configure individual work profiles, and review automatic detection."), badge) +
+      personTabs + (profile || "<p>" + prompt + "</p>") + manage + this._appearanceMarkup() + "</ha-card>";
+  }
 
+  _bindContrastSlider() {
+    const track = this.shadowRoot.querySelector(".appearance-options");
+    if (!track) return;
+    const options = { signal: this._viewListeners.signal };
+    let pointer;
+    let suppressClick = false;
+    const reset = () => {
+      pointer = undefined;
+      track.removeAttribute("data-dragging");
+      track.style.removeProperty("--contrast-position");
+    };
+    track.addEventListener("pointerdown", event => {
+      if (!event.isPrimary || event.button !== 0 || this._appearance?.saving) return;
+      suppressClick = false;
+      const button = event.target.closest("[data-contrast][aria-pressed='true']");
+      if (!button) return;
+      pointer = {
+        id: event.pointerId, x: event.clientX, y: event.clientY,
+        index: CONTRAST_LEVELS.indexOf(button.dataset.contrast),
+        width: track.clientWidth - 4,
+      };
+    }, options);
+    track.addEventListener("pointermove", event => {
+      if (pointer?.id !== event.pointerId) return;
+      const dx = event.clientX - pointer.x;
+      const dy = event.clientY - pointer.y;
+      if (!pointer.dragging) {
+        if (Math.abs(dy) > 5 && Math.abs(dy) >= Math.abs(dx)) { reset(); return; }
+        if (Math.abs(dx) < 5) return;
+        pointer.dragging = true;
+        track.setAttribute("data-dragging", "");
+        track.setPointerCapture(event.pointerId);
+      }
+      pointer.position = Math.max(0, Math.min(2, pointer.index + dx * 3 / pointer.width));
+      track.style.setProperty("--contrast-position", pointer.position);
+    }, options);
+    track.addEventListener("pointerup", event => {
+      if (pointer?.id !== event.pointerId) return;
+      const index = pointer.dragging ? Math.round(pointer.position) : null;
+      suppressClick = index !== null;
+      reset();
+      if (index !== null) this._setAppearance(CONTRAST_LEVELS[index]);
+    }, options);
+    track.addEventListener("pointercancel", reset, options);
+    track.addEventListener("lostpointercapture", reset, options);
+    track.addEventListener("pointerleave", () => { if (!pointer?.dragging) reset(); }, options);
+    track.addEventListener("click", event => {
+      const button = event.target.closest("[data-contrast]");
+      if (button && (!suppressClick || event.detail === 0)) this._setAppearance(button.dataset.contrast);
+    }, options);
+    track.addEventListener("keydown", event => {
+      const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+      if (!step || this._appearance?.saving) return;
+      event.preventDefault();
+      const index = CONTRAST_LEVELS.indexOf(this._appearance?.mode ?? "standard");
+      const next = CONTRAST_LEVELS[Math.max(0, Math.min(2, index + step))];
+      this._setAppearance(next);
+      track.querySelector(`[data-contrast="${next}"]`)?.focus({ preventScroll: true });
+    }, options);
+  }
+
+  _appearanceMarkup() {
+    const t = (de, en) => this._settingsText(de, en);
+    const levels = [
+      [t("Standard", "Standard"), t("Unveränderte Darstellung deines Home-Assistant-Themes.", "Original appearance of your Home Assistant theme.")],
+      [t("Erhöht", "Enhanced"), t("Verbesserter Schriftkontrast bei unveränderten Hintergründen.", "Improved text contrast with unchanged backgrounds.")],
+      [t("Hoch", "High"), t("Verbesserter Schriftkontrast und weniger transparente Hintergründe.", "Improved text contrast and less transparent backgrounds.")],
+    ];
+    const state = this._appearance;
+    const mode = state?.mode ?? "standard";
+    const title = t("Kontrast & Lesbarkeit", "Contrast & Readability");
+    return "<section class='export-period appearance-settings'><div class='section-heading'><div><span class='eyebrow'>" +
+      t("ERSCHEINUNGSBILD", "APPEARANCE") + "</span><h3 id='appearance-title'>" + this._escape(title) + "</h3><p>" +
+      t("Passe die Darstellung an dein Home-Assistant-Theme an.", "Adjust the appearance to suit your Home Assistant theme.") +
+      "</p></div></div><div class='appearance-options' role='group' aria-labelledby='appearance-title'>" +
+      levels.map(([label], index) => {
+        const value = CONTRAST_LEVELS[index];
+        return "<button type='button' class='contrast-segment' data-contrast='" + value + "' aria-pressed='" +
+          (value === mode) + "'" + (state?.saving ? " aria-disabled='true'" : "") +
+          ">" + label + "</button>";
+      }).join("") + "</div><p class='muted' aria-live='polite'>" + levels[CONTRAST_LEVELS.indexOf(mode)][1] +
+      (state?.error ? " " + t("Die Einstellung konnte nicht gespeichert oder geladen werden.",
+        "The preference could not be saved or loaded.") : "") + "</p><p class='muted appearance-help'>" +
+      t("Da Home-Assistant-Themes sehr individuell gestaltet sein können, bieten die Kontraststufen eine optionale Verbesserung der Lesbarkeit. Wenn du mit der Darstellung zufrieden bist, kannst du den Standard-Modus beibehalten.",
+        "As Home Assistant themes can vary significantly in appearance, the contrast levels offer an optional way to improve readability. If you are satisfied with the appearance, you can keep the Standard mode enabled.") +
+      "</p></section>";
   }
 
   _automaticBackupMarkup() {
@@ -2450,7 +2959,7 @@ class SteuertagePanel extends HTMLElement {
           "</div></div>" : "") +
         "<input data-restore-file type='file' accept='application/json,.json' hidden></section>";
     return "<dialog class='data-management-dialog' data-data-management-dialog aria-labelledby='data-management-title'><div class='data-management-content'>" +
-      "<header class='data-management-header'><div><span class='eyebrow'>DATENVERWALTUNG</span><h2 id='data-management-title'>Sicherung &amp; Wiederherstellung</h2><p>Verläufe aller eingerichteten Personen sichern oder aus einer Datei wiederherstellen.</p></div>" +
+      "<header class='data-management-header dialog-close-header'><div><span class='eyebrow'>DATENVERWALTUNG</span><h2 id='data-management-title' tabindex='-1' autofocus>Sicherung &amp; Wiederherstellung</h2><p>Verläufe aller eingerichteten Personen sichern oder aus einer Datei wiederherstellen.</p></div>" +
       "<button type='button' class='dialog-close-button' data-action='data-management-close' aria-label='Datenverwaltung schließen'>×</button></header>" +
       backupContent + "</div></dialog>";
   }
@@ -2496,14 +3005,24 @@ class SteuertagePanel extends HTMLElement {
     return [...months.entries()].map(([month, monthRows]) => ({ month, ...this._countsForRows(monthRows) }));
   }
 
-  _exportMarkup(calendars) {
+  _exportMarkup(personTabs) {
+    const t = (de, en) => this._settingsText(de, en);
+    const header = this._viewHeader(t("AUSWERTUNG & DATENSICHERUNG", "REPORTS & BACKUPS"),
+      t("Daten & Export", "Data & Export"),
+      t("Steuerlich relevante Tage auswerten, exportieren und Verläufe sichern oder wiederherstellen.",
+        "Review and export days for tax purposes, or back up and restore your history."),
+      "<span class='header-badge'>CSV · TXT · HTML · PDF</span>");
+    const backups = "<div class='backup-launch'><button type='button' class='export-button' data-open-data-management>" +
+      t("Sicherung &amp; Wiederherstellung verwalten", "Manage backup &amp; restore") + "</button></div>";
+    const overview = "<ha-card class='export-view'>" + header + personTabs;
+    if (!this._calendarEntity()) {
+      return overview + "<p>" + t("Wähle eine Person aus, um ihre Auswertung anzuzeigen.",
+        "Select a person to view their report.") + "</p>" + backups + "</ha-card>";
+    }
     const rows = this._exportEvents === null ? null : this._exportRows();
     const homeofficeEnabled = this._homeOfficeEnabled();
     const counts = this._countsForRows(rows || []);
-    const stat = (label,value) => "<div class='stat'><span>" + label + "</span><strong>" + value + "</strong></div>";
-    const person = calendars.length > 1 ? "<label class='person-picker'><span>Auswertung für</span><select data-export-calendar>" + calendars.map((item) =>
-      "<option value='" + item.entity_id + "' " + (item.entity_id === this._calendarEntityId ? "selected" : "") + ">" +
-      this._escape(this._calendarLabel(item)) + "</option>").join("") + "</select></label>" : "";
+    const stat = (label,value) => "<div class='stat'><span>" + label + "</span><strong>" + (rows === null ? "–" : value) + "</strong></div>";
     const openItems = (rows || []).filter((row) => row.review || row.type === "needs_review" || row.type === "tracking");
     const checklist = rows === null ? "<p>Prüfliste wird geladen …</p>" : openItems.length
       ? "<ul class='checklist'>" + openItems.map((row) => "<li><button class='text-button' data-review-date='" + row.date + "'>" +
@@ -2527,7 +3046,7 @@ class SteuertagePanel extends HTMLElement {
     const monthlyRows = monthly.map((m) => "<tr><td>" + m.month + "</td><td>" + m.office + "</td>" +
       (homeofficeEnabled ? "<td>" + m.home_office + "</td><td>" + m.mixed + "</td>" : "") +
       "<td>" + m.business_trip + "</td><td>" + m.sick_leave + "</td><td>" + m.vacation + "</td><td>" + m.workdays + "</td></tr>").join("");
-    const monthlyTable = monthly.length ? "<div class='table-wrap'><table><thead><tr>" + monthlyHead +
+    const monthlyTable = rows === null ? "<p>Lade gespeicherte Tage …</p>" : monthly.length ? "<div class='table-wrap'><table><thead><tr>" + monthlyHead +
       "</tr></thead><tbody>" + monthlyRows + "</tbody></table></div>" :
       "<p>Für den gewählten Zeitraum gibt es keine gespeicherten Tage.</p>";
     let table = "<p>Lade gespeicherte Tage …</p>";
@@ -2550,9 +3069,9 @@ class SteuertagePanel extends HTMLElement {
     logEntries.sort((a, b) => String(b.timestamp || "").localeCompare(String(a.timestamp || "")));
     const changeLabel = (value) => value === "automatic" ? "Automatik" : this._label(value);
     const currentYear = new Date().getFullYear();
-    return "<ha-card><header class='view-header'><div><span class='eyebrow'>AUSWERTUNG &amp; DATENSICHERUNG</span><h2>Daten &amp; Export</h2><p>Steuerlich relevante Tage auswerten, exportieren und Verläufe sichern oder wiederherstellen.</p></div><span class='header-badge'>CSV · TXT · HTML · PDF</span></header>" +
+    return overview +
       "<section class='info-card export-check " + (openItems.length ? "has-issues" : "all-clear") + "'><h3>Vor dem Export prüfen</h3>" + checklist + (rows === null ? "" : "<p class='muted'>" + counts.manual + " manuell geänderte Tage im Zeitraum.</p>") + "</section>" +
-      "<section class='export-period'><div class='section-heading'><div><span class='eyebrow'>ZEITRAUM</span><h3>Auswertung eingrenzen</h3></div>" + person + "</div><div class='export-controls'>" +
+      "<section class='export-period'><div class='section-heading'><div><span class='eyebrow'>ZEITRAUM</span><h3>Auswertung eingrenzen</h3></div></div><div class='export-controls'>" +
       "<div class='preset-row'>" +
       [currentYear, currentYear - 1, currentYear - 2].map((year) => "<button class='export-button' data-period='year' data-year='" + year + "'>Steuerjahr " + year + "</button>").join("") +
       "<button class='export-button' data-period='month'>Dieser Monat</button><button class='export-button' data-period='week'>Diese Woche</button></div>" +
@@ -2563,14 +3082,14 @@ class SteuertagePanel extends HTMLElement {
       "<button class='export-button' data-download='html' " + disabled + ">HTML herunterladen</button>" +
       "<button class='export-button' data-download='pdf' " + disabled + ">PDF herunterladen</button></div></section>" +
       "<p class='muted'>" + (homeofficeEnabled ? "Mischtage sind in ihrer Hauptkategorie enthalten und werden als Zusatzinformation ausgewiesen. " : "") + "Nur durch diese App erfasste Tage können in der Auswertung berücksichtigt werden.</p>" +
-      (rows === null ? table : "<div class='stats export-stats'>" + stat("Tage mit Arbeitsstätte",counts.office) +
+      "<div class='stats export-stats'>" + stat("Tage mit Arbeitsstätte",counts.office) +
       (homeofficeEnabled ? stat("Homeoffice-Tage",counts.home_office) + stat("Davon Mischtage (Info)",counts.mixed) : "") +
       stat("Dienstreisen",counts.business_trip) + stat("Krankheitstage",counts.sick_leave) + stat("Urlaubstage",counts.vacation) +
       stat("Arbeitstage gesamt",counts.workdays) + stat("Bitte prüfen",counts.needs_review) + stat("Erkennung läuft",counts.tracking) + "</div>" +
       siteSummary + this._historicalSitesMarkup() +
       (this._historicalStatus ? "<p role='status'>" + this._escape(this._historicalStatus) + "</p>" : "") +
-      "<details class='data-disclosure' data-disclosure-id='monthly' " + (this._openDisclosures.has("monthly") ? "open" : "") + "><summary><span>Monatsübersicht</span><small>" + monthly.length + (monthly.length === 1 ? " Monat" : " Monate") + "</small></summary><div class='disclosure-content'>" + monthlyTable + "</div></details>" +
-      "<details class='data-disclosure' data-disclosure-id='daily' " + (this._openDisclosures.has("daily") ? "open" : "") + "><summary><span>Tagesliste</span><small>" + rows.length + (rows.length === 1 ? " Tag" : " Tage") + "</small></summary><div class='disclosure-content'>" + table + "</div></details>" +
+      "<details class='data-disclosure' data-disclosure-id='monthly' " + (this._openDisclosures.has("monthly") ? "open" : "") + "><summary><span>Monatsübersicht</span><small>" + (rows === null ? "–" : monthly.length + (monthly.length === 1 ? " Monat" : " Monate")) + "</small></summary><div class='disclosure-content'>" + monthlyTable + "</div></details>" +
+      "<details class='data-disclosure' data-disclosure-id='daily' " + (this._openDisclosures.has("daily") ? "open" : "") + "><summary><span>Tagesliste</span><small>" + (rows === null ? "–" : rows.length + (rows.length === 1 ? " Tag" : " Tage")) + "</small></summary><div class='disclosure-content'>" + table + "</div></details>" +
       "<details class='data-disclosure change-log' data-disclosure-id='history' " + (this._openDisclosures.has("history") ? "open" : "") + "><summary><span>Änderungslogbuch</span><small>" + logEntries.length + (logEntries.length === 1 ? " Änderung" : " Änderungen") + "</small></summary><div class='disclosure-content'>" +
       "<p class='muted'>Manuelle Änderungen der ausgewählten Person im gewählten Zeitraum.</p>" +
       (logEntries.length ? "<ol class='change-log-list'>" + logEntries.map((entry) => {
@@ -2586,8 +3105,8 @@ class SteuertagePanel extends HTMLElement {
         const details = entry.date ? this._siteChangeMarkup(entry) : " · " + entry.days + " betroffene Arbeitstage";
         return "<li><span><strong>" + title + "</strong><small>" + this._escape(timeLabel) +
           " · " + this._escape(changedBy) + details + "</small></span></li>";
-      }).join("") + "</ol>" : "<p>Für diesen Zeitraum sind keine manuellen Änderungen gespeichert.</p>") + "</div></details>") +
-      "<div class='backup-launch'><button type='button' class='export-button' data-open-data-management>Sicherung &amp; Wiederherstellung verwalten</button></div></ha-card>";
+      }).join("") + "</ol>" : "<p>Für diesen Zeitraum sind keine manuellen Änderungen gespeichert.</p>") + "</div></details>" +
+      backups + "</ha-card>";
   }
 
   async _loadExportEvents({ keepEvents = false } = {}) {
@@ -3109,7 +3628,8 @@ class SteuertagePanel extends HTMLElement {
   }
 
   async _downloadExport(format) {
-    if (this._deletingSite || this._refreshingExport) return;
+    if (this._exportEvents === null || this._deletingSite || this._refreshingExport) return;
+    const request = this._exportRequest;
     const report = this._exportReport();
     const person = report.person.normalize("NFC").replace(/[^\p{L}\p{M}\p{N}]+/gu, "-")
       .slice(0, 60).replace(/^-+|-+$/g, "");
@@ -3149,6 +3669,7 @@ class SteuertagePanel extends HTMLElement {
         mime = "text/html;charset=utf-8";
       }
     }
+    if (request !== this._exportRequest || this._exportEvents === null) return;
     const url = URL.createObjectURL(new Blob([content], { type: mime }));
     const link = document.createElement("a");
     link.href = url;
@@ -3179,7 +3700,28 @@ class SteuertagePanel extends HTMLElement {
     // Keep the shared header and the active controls connected on every tab.
     const template = document.createElement("template");
     template.innerHTML = markup;
+    const previousTabs = this._personNavigation?.querySelector(".person-tabs")?.innerHTML;
     this._updateViewChildren(this._view, template.content);
+    const navigation = this._view.querySelector(".person-navigation");
+    const replaced = navigation !== this._personNavigation;
+    if (replaced) {
+      this._personTabsObserver.disconnect();
+      this._personNavigation = navigation;
+      if (navigation) this._personTabsObserver.observe(navigation);
+    }
+    if (navigation) {
+      const tabs = navigation.querySelector(".person-tabs");
+      const options = { signal: this._viewListeners.signal };
+      tabs.addEventListener("scroll", () => this._syncPersonTabs(), { ...options, passive: true });
+      for (const arrow of navigation.querySelectorAll("[data-person-scroll]")) {
+        arrow.addEventListener("click", () => {
+          const direction = arrow.dataset.personScroll === "left" ? -1 : 1;
+          tabs.scrollBy({ left: direction * tabs.clientWidth, behavior: "instant" });
+          this._syncPersonTabs();
+        }, options);
+      }
+      this._syncPersonTabs(replaced || previousTabs !== tabs.innerHTML);
+    }
     this._syncTimelineAxes();
   }
 
@@ -3189,7 +3731,7 @@ class SteuertagePanel extends HTMLElement {
       const identity = node.dataset?.action ?? node.dataset?.type ?? node.dataset?.officeSite ?? node.dataset?.date ??
         node.dataset?.calendar ?? node.dataset?.reviewDate ?? node.dataset?.rangeWeekday ??
         node.dataset?.rangePreset ?? node.dataset?.disclosureId ?? node.dataset?.tab ??
-        node.dataset?.year ?? node.dataset?.period ?? node.dataset?.download ?? node.dataset?.computerRow ?? node.dataset?.computerMethod ?? node.dataset?.validationCode ?? node.dataset?.profileId ??
+        node.dataset?.year ?? node.dataset?.period ?? node.dataset?.download ?? node.dataset?.contrast ?? node.dataset?.computerRow ?? node.dataset?.computerMethod ?? node.dataset?.validationCode ?? node.dataset?.profileId ??
         node.dataset?.timelineCalendar ?? node.dataset?.timelineMode ?? node.dataset?.timelineTrack ?? node.dataset?.timelineSpan ??
         (node.localName === "option" ? node.value : node.classList[0]) ?? "";
       return node.tagName + ":" + identity;
@@ -3217,7 +3759,7 @@ class SteuertagePanel extends HTMLElement {
         continue;
       }
       for (const name of child.getAttributeNames()) {
-        if (!next.hasAttribute(name) && !(child.localName === "details" && name === "open" && !child.hasAttribute("data-profile-id"))) {
+        if (!next.hasAttribute(name) && !(child.localName === "details" && name === "open")) {
           child.removeAttribute(name);
         }
       }
@@ -3228,13 +3770,14 @@ class SteuertagePanel extends HTMLElement {
         }
       }
       const selectedValue = child.localName === "select" ? next.value : null;
-      if (!child.hasAttribute("data-timeline-axis")) this._updateViewChildren(child, next);
+      if (!child.hasAttribute("data-timeline-axis") && !child.hasAttribute("data-berta-face")) this._updateViewChildren(child, next);
       if (selectedValue !== null && child.value !== selectedValue) child.value = selectedValue;
     }
   }
 
   _render({ preserveEditorPosition = false } = {}) {
-    if (!this._hass) return;
+    if (!this._hass || this._appearance?.pending) return;
+    if (this.hasAttribute("data-enhanced-ink-ready")) this._clearEnhancedInk();
     const scrollPositions = this._scrollPositions();
     const exportPeriod = this._tab === "export" && scrollPositions.length
       ? this.shadowRoot.querySelector(".export-period")
@@ -3381,19 +3924,15 @@ class SteuertagePanel extends HTMLElement {
       /tagestyp|erkennungszeit/i.test((item.attributes.friendly_name || "") + " " + item.entity_id))
       .map((item) => "<li>" + this._escape(item.attributes.friendly_name || item.entity_id) + ": " + this._escape(item.state) + "</li>").join("");
     const calendars = this._calendarEntities();
-    const preferredCalendar = this._preferredCalendarEntity(calendars);
-    const calendarTabOrder = [...calendars].sort((a, b) => {
-      if (a.entity_id === preferredCalendar?.entity_id) return -1;
-      if (b.entity_id === preferredCalendar?.entity_id) return 1;
-      return this._calendarLabel(a).localeCompare(this._calendarLabel(b), locale);
-    });
-    const calendarTabs = calendarTabOrder.length > 1
-      ? "<div class='person-tabs' role='group' aria-label='Kalender auswählen'>" + calendarTabOrder.map((item) =>
-          "<button type='button' class='person-tab' data-calendar='" + item.entity_id + "' aria-pressed='" +
-          (item.entity_id === this._calendarEntityId ? "true" : "false") + "'>" +
-          this._escape(this._calendarLabel(item)) + "</button>"
-        ).join("") + "</div>"
-      : "";
+    const personTabs = this._personTabsMarkup(calendars);
+    const calendarTitle = this._settingsText("Kalender", "Calendar");
+    const selectedCalendar = this._calendarEntity();
+    const calendarAvatar = selectedCalendar
+      ? "<div class='calendar-header-avatar'>" + this._profileAvatar(selectedCalendar) + "</div>" : "";
+    const calendarView = "<ha-card class='calendar-view'>" +
+      this._viewHeader(this._settingsText("ARBEITSTAGE & ERFASSUNG", "WORKDAYS & TRACKING"), calendarTitle,
+        this._settingsText("Arbeitstage automatisch erfassen, manuell bearbeiten und im Kalender nachvollziehen.",
+          "Track workdays automatically, edit them manually, and review them in the calendar."), calendarAvatar) + personTabs;
     const selectedHistory = this._changeHistory(selectedEvent);
     const selectedHistoryMarkup = selectedHistory.length
       ? "<details class='change-history'><summary>Änderungsverlauf (" + selectedHistory.length + ")</summary><ul>" + selectedHistory.map((change) => {
@@ -3466,7 +4005,7 @@ class SteuertagePanel extends HTMLElement {
     const panelConfig = this._panel?.config;
     const buildLabel = /(?:^|[-.])beta(?:[.\d-]|$)/i.test(panelConfig?.version || "")
       ? "BETA"
-      : "";
+      : panelConfig?.development ? "DEV" : "";
     const buildBadge = buildLabel ? "<span class='header-badge'>" + buildLabel + "</span>" : "";
     const calendarHeaderMarkup = "<div class='calendar-overview'><div class='calendar-head'><h2>" + title + "</h2><div class='calendar-navigation'>" +
       "<div class='month-nav-group' role='group' aria-label='Monat wechseln'>" +
@@ -3501,30 +4040,35 @@ class SteuertagePanel extends HTMLElement {
       "<span><i class='manual-legend-mark' aria-hidden='true'>✦</i>" +
       legendText("Manuell geändert", "Manually edited") + "</span></div>" + siteLegendMarkup + "</section>";
     const content = tab === "calendar"
-      ? (this._calendarEntity() ? "<ha-card class='calendar-view'>" + calendarTabs + calendarHeaderMarkup +
+      ? (this._calendarEntity() ? calendarView + calendarHeaderMarkup +
         liveProgressMarkup + openReviewMarkup + rangeFilterMarkup + "<p class='weekday-filter-hint'><ha-icon icon='mdi:filter-outline' aria-hidden='true'></ha-icon>" +
         this._settingsText("Wochentage für die Mehrfachauswahl ein- oder ausschließen", "Include or exclude weekdays for multiple selection") +
         "</p><div class='grid'>" + headers + mobileWeekdayHeaders + cells + "</div>" +
-        selectedPanelMarkup + (selectedPanelMarkup ? "" : calendarLegend) + "<p class='muted calendar-help calendar-help-desktop'>Für einzelne Tage nutze ⌘ (Mac) oder Strg (Windows/Linux) mit Klick oder schalte „Mehrfachauswahl“ ein. Einen Zeitraum markierst du durch Ziehen oder mit Umschalt-Klick. Die Wochentage im Kalenderkopf filtern nur Zeiträume; „Wochenende auslassen“ und „Alle Tage“ setzen diese Filter. Feiertage bleiben enthalten. Änderungen kannst du mit ↶ zurücknehmen und mit ↷ wiederholen.</p><p class='muted calendar-help calendar-help-mobile'>Tippe auf „Mehrfachauswahl“ und wähle Tage einzeln aus. Mit „Auswahl aufheben“ beendest du den Modus und entfernst die Markierungen. Feiertage bleiben auswählbar. ↶ und ↷ nehmen Änderungen zurück oder wiederholen sie.</p></ha-card>" : calendars.length > 1 ? "<ha-card>" + calendarTabs + "<p>Bitte wähle eine Person aus, um den Kalender zu öffnen.</p></ha-card>" : "<ha-card><p>Es ist noch keine Person für Steuertage eingerichtet.</p></ha-card>")
-      : tab === "config" ? this._configMarkup(calendars) : this._exportMarkup(calendars);
+        selectedPanelMarkup + (selectedPanelMarkup ? "" : calendarLegend) + "<p class='muted calendar-help calendar-help-desktop'>Für einzelne Tage nutze ⌘ (Mac) oder Strg (Windows/Linux) mit Klick oder schalte „Mehrfachauswahl“ ein. Einen Zeitraum markierst du durch Ziehen oder mit Umschalt-Klick. Die Wochentage im Kalenderkopf filtern nur Zeiträume; „Wochenende auslassen“ und „Alle Tage“ setzen diese Filter. Feiertage bleiben enthalten. Änderungen kannst du mit ↶ zurücknehmen und mit ↷ wiederholen.</p><p class='muted calendar-help calendar-help-mobile'>Tippe auf „Mehrfachauswahl“ und wähle Tage einzeln aus. Mit „Auswahl aufheben“ beendest du den Modus und entfernst die Markierungen. Feiertage bleiben auswählbar. ↶ und ↷ nehmen Änderungen zurück oder wiederholen sie.</p></ha-card>" : calendarView + "<p>" +
+        (calendars.length ? this._settingsText("Bitte wähle eine Person aus, um den Kalender zu öffnen.", "Select a person to open the calendar.")
+          : this._settingsText("Es ist noch keine Person für Steuertage eingerichtet.", "No person has been set up for Steuertage.")) + "</p></ha-card>")
+      : tab === "config" ? this._configMarkup(calendars, personTabs) : this._exportMarkup(personTabs);
     const buttonHoverStyles = `
       .config-feedback { display: grid; gap: 8px; margin-block: 10px 0; }
-      .config-view details.config-card > summary.config-title {
+      .config-view .config-card > .config-title {
         display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 7px;
-        min-width: 0; cursor: pointer; list-style: none;
+        min-width: 0;
       }
-      .config-card > summary::-webkit-details-marker { display: none; }
-      .config-card > summary:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 3px; border-radius: 6px; }
-      .profile-avatar, .profile-chevron { width: 22px; height: 22px; flex: 0 0 22px; color: var(--secondary-text-color); }
+      .profile-avatar { width: 22px; height: 22px; flex: 0 0 22px; color: var(--secondary-text-color); }
       img.profile-avatar { border-radius: 50%; object-fit: cover; }
+      .calendar-header-avatar {
+        --calendar-avatar-size: 52px;
+        flex: 0 0 var(--calendar-avatar-size); height: var(--calendar-avatar-size);
+      }
+      .calendar-header-avatar .profile-avatar {
+        display: block; width: var(--calendar-avatar-size); height: var(--calendar-avatar-size);
+        --mdc-icon-size: var(--calendar-avatar-size);
+      }
+      @media (max-width: 600px) {
+        .calendar-header-avatar { --calendar-avatar-size: 48px; }
+      }
       .profile-identity { display: flex; flex: 1 1 160px; min-width: 0; align-items: center; flex-wrap: wrap; gap: 5px 8px; }
       .profile-identity h3 { overflow-wrap: anywhere; min-width: 0; }
-      .config-card[open] > summary .profile-chevron { transform: rotate(180deg); }
-      @media (prefers-reduced-motion: no-preference) {
-        .profile-chevron { transition: transform 140ms ease; }
-        .config-card[open] > .profile-body { animation: profile-open 140ms ease-out; }
-      }
-      @keyframes profile-open { from { opacity: .7; } to { opacity: 1; } }
       .config-feedback-item {
         --config-status-accent: var(--secondary-text-color, #666);
         min-width: 0; padding: 12px 14px; border-radius: 12px; line-height: 1.4;
@@ -3553,10 +4097,9 @@ class SteuertagePanel extends HTMLElement {
       .config-status-badge.warning { --config-status-accent: var(--warning-color, #9e6500); }
       .config-status-badge.error { --config-status-accent: var(--error-color, #d32f2f); }
       @media (max-width: 430px) {
-        .config-view details.config-card > summary.config-title { display: grid; grid-template-columns: 22px minmax(0, 1fr) 22px; }
+        .config-view .config-card > .config-title { display: grid; grid-template-columns: 22px minmax(0, 1fr); }
         .profile-identity { align-items: flex-start; flex-direction: column; }
-        .profile-chevron { grid-column: 3; grid-row: 1; }
-        .config-card > summary [data-edit-person] { grid-column: 2 / -1; justify-self: start; }
+        .config-card > .config-title [data-edit-person] { grid-column: 2 / -1; justify-self: start; }
       }
       @media (hover: hover) {
         button:enabled:not([aria-disabled="true"]):hover,
@@ -3566,8 +4109,191 @@ class SteuertagePanel extends HTMLElement {
           outline-offset: -2px;
         }
       }
-      .config-info-header .dialog-close-button ha-icon {
-        display: block; width: 18px; height: 18px; --mdc-icon-size: 18px; pointer-events: none;
+      .person-navigation {
+        display: grid; grid-template-columns: 0 minmax(0, 1fr) 0;
+        align-items: start; min-width: 0; margin-bottom: 16px;
+      }
+      .person-navigation > .person-tabs { grid-column: 2; grid-row: 1; margin: 0; }
+      .person-tabs-arrow {
+        display: none; grid-row: 1; align-self: center; width: 28px; height: 32px;
+        padding: 0; border: 0; border-radius: 6px; background: transparent;
+        color: var(--secondary-text-color); font: inherit; font-size: 20px; cursor: pointer;
+      }
+      .person-tabs-arrow[data-person-scroll="left"] { grid-column: 1; }
+      .person-tabs-arrow[data-person-scroll="right"] { grid-column: 3; }
+      @media (hover: hover) and (pointer: fine) {
+        .person-navigation[data-overflow] { grid-template-columns: 28px minmax(0, 1fr) 28px; }
+        .person-navigation[data-scroll-left] > [data-person-scroll="left"],
+        .person-navigation[data-scroll-right] > [data-person-scroll="right"] { display: block; }
+      }
+      .top .app-mark { position: relative; display: block; padding: 0; border: 0; background: transparent; cursor: pointer; }
+      .top .app-mark:not(:focus-visible):hover { outline: none; }
+      .app-mark [data-berta-face] { position: absolute; inset: 0; pointer-events: none; }
+      .app-mark [data-berta-face] svg { width: 100%; height: 100%; display: block; }
+      .app-mark:has([data-berta-face]:not(:empty)) img { visibility: hidden; }
+      @media (max-width: 650px) {
+        .view-header p { display: none; }
+      }
+      .eyebrow,
+      .tabs button.active,
+      .person-tab[aria-pressed="true"],
+      .text-button,
+      .restore-progress {
+        color: var(--steuertage-accent-text, var(--primary-color));
+      }
+      :host([data-dark-enhanced][data-enhanced-ink-ready]) [data-enhanced-ink] {
+        color: var(--steuertage-enhanced-ink) !important;
+      }
+      :host([data-high-contrast]) .page {
+        --surface-text: var(--steuertage-high-page-text);
+        --surface-muted: var(--steuertage-high-page-muted);
+        --surface-accent: var(--steuertage-high-page-accent);
+        --surface-divider: var(--steuertage-high-page-divider);
+      }
+      :host([data-high-contrast]) .top {
+        --surface-text: var(--steuertage-high-header-text);
+        --surface-muted: var(--steuertage-high-header-muted);
+        --surface-accent: var(--steuertage-high-header-accent);
+        --surface-divider: var(--steuertage-high-header-divider);
+        background-color: var(--steuertage-high-header-background);
+      }
+      :host([data-high-contrast]) .tabs {
+        --surface-text: var(--steuertage-high-navigation-text);
+        --surface-muted: var(--steuertage-high-navigation-muted);
+        --surface-accent: var(--steuertage-high-navigation-accent);
+        --surface-divider: var(--steuertage-high-navigation-divider);
+        background-color: var(--steuertage-high-navigation-background);
+      }
+      :host([data-high-contrast]) :is(ha-card, .export-period, .export-stats .stat, .tabs button.active) {
+        --surface-text: var(--steuertage-high-card-text);
+        --surface-muted: var(--steuertage-high-card-muted);
+        --surface-accent: var(--steuertage-high-card-accent);
+        --surface-divider: var(--steuertage-high-card-divider);
+        background-color: var(--steuertage-high-card-background);
+      }
+      :host([data-high-contrast]) :is(.config-card, .person-configuration dl > div, .settings-link, .calendar-legend, .open-review-card, .range-filter, .range-filter-count, .calendar-view .stat, .data-disclosure, .backup-card, .restore-review-card, .restore-summary, .backup-feedback, .validation, .disclaimer, .manual-tag) {
+        --surface-text: var(--steuertage-high-nested-text);
+        --surface-muted: var(--steuertage-high-nested-muted);
+        --surface-accent: var(--steuertage-high-nested-accent);
+        --surface-divider: var(--steuertage-high-nested-divider);
+        background-color: var(--steuertage-high-nested-background);
+      }
+      :host([data-high-contrast]) .calendar-view .selection-card,
+      :host([data-high-contrast]) .calendar-view .range-filter,
+      :host([data-high-contrast]) .calendar-view .range-filter-count {
+        background-color: transparent;
+      }
+      :host([data-high-contrast]) :is(.export-button:not(.primary):not([aria-pressed='true']), .dialog-close-button, .month-nav, .today-nav, .clear-selection, .actions button:not(.selected-type), .multi-select-toggle:not([aria-pressed='true']), .person-picker-trigger) {
+        --surface-text: var(--steuertage-high-control-text);
+        --surface-muted: var(--steuertage-high-control-muted);
+        --surface-accent: var(--steuertage-high-control-accent);
+        --surface-divider: var(--steuertage-high-control-divider);
+        background-color: var(--steuertage-high-control-background);
+      }
+      :host([data-high-contrast]) :is(.export-controls input, .export-controls select, .person-settings-form input:not([type='checkbox']), [data-settings-options] input) {
+        --surface-text: var(--steuertage-high-field-text);
+        --surface-muted: var(--steuertage-high-field-muted);
+        --surface-accent: var(--steuertage-high-field-accent);
+        --surface-divider: var(--steuertage-high-field-divider);
+        background-color: var(--steuertage-high-field-background);
+      }
+      :host([data-high-contrast]) .day:not([class*='type-']) {
+        --surface-text: var(--steuertage-high-day-text);
+        --surface-muted: var(--steuertage-high-day-muted);
+        --surface-accent: var(--steuertage-high-day-accent);
+        --surface-divider: var(--steuertage-high-day-divider);
+        background-color: var(--steuertage-high-day-background);
+      }
+      :host([data-high-contrast]) :is(dialog, .restore-dialog, [data-settings-options], .person-discard) {
+        --surface-text: var(--steuertage-high-dialog-text);
+        --surface-muted: var(--steuertage-high-dialog-muted);
+        --surface-accent: var(--steuertage-high-dialog-accent);
+        --surface-divider: var(--steuertage-high-dialog-divider);
+        background-color: var(--steuertage-high-dialog-background);
+      }
+      :host([data-high-contrast]) .page,
+      :host([data-high-contrast]) .top,
+      :host([data-high-contrast]) .tabs,
+      :host([data-high-contrast]) :is(ha-card, .export-period, .export-stats .stat, .tabs button.active),
+      :host([data-high-contrast]) :is(.config-card, .person-configuration dl > div, .settings-link, .calendar-legend, .open-review-card, .range-filter, .range-filter-count, .calendar-view .stat, .data-disclosure, .backup-card, .restore-review-card, .restore-summary, .backup-feedback, .validation, .disclaimer, .manual-tag),
+      :host([data-high-contrast]) :is(.export-button:not(.primary):not([aria-pressed='true']), .dialog-close-button, .month-nav, .today-nav, .clear-selection, .actions button:not(.selected-type), .multi-select-toggle:not([aria-pressed='true']), .person-picker-trigger),
+      :host([data-high-contrast]) :is(.export-controls input, .export-controls select, .person-settings-form input:not([type='checkbox']), [data-settings-options] input),
+      :host([data-high-contrast]) .day:not([class*='type-']),
+      :host([data-high-contrast]) :is(dialog, .restore-dialog, [data-settings-options], .person-discard) {
+        --steuertage-text: var(--surface-text);
+        --primary-text-color: var(--surface-text);
+        --steuertage-muted: var(--surface-muted);
+        --secondary-text-color: var(--surface-muted);
+        --steuertage-accent-text: var(--surface-accent);
+        --steuertage-divider: var(--surface-divider);
+        --divider-color: var(--surface-divider);
+        color: var(--surface-text);
+      }
+      :host([data-high-contrast]) :is(.tabs button.active, .settings-link) { color: var(--steuertage-accent-text); }
+      :host([data-high-contrast]) :is(dialog, [data-settings-options], .person-discard) { background-image: none; }
+      :host([data-high-contrast]) :is(.export-button.primary, .multi-select-toggle[aria-pressed="true"], .actions button.selected-type) {
+        color: var(--steuertage-contrast-button-text, var(--text-primary-color));
+      }
+      :host([data-high-contrast]) :is(.config-info-links a, .config-info-links a:hover, .config-view .muted a) {
+        color: var(--steuertage-accent-text);
+      }
+      :host([data-high-contrast]) :is(.day.type-office, .day.type-office_and_home_office) { color: var(--steuertage-high-day-office); }
+      :host([data-high-contrast]) .day.type-home_office { color: var(--steuertage-high-day-home); }
+      :host([data-high-contrast]) .day.type-vacation { color: var(--steuertage-high-day-vacation); }
+      :host([data-high-contrast]) :is(.day.type-sick_leave, .day.type-needs_review) { color: var(--steuertage-high-day-error); }
+      :host([data-high-contrast]) .day.type-business_trip { color: var(--steuertage-high-day-business); }
+      :host([data-high-contrast]) .day.type-tracking { color: var(--steuertage-high-day-tracking); }
+      :host([data-high-contrast]) .validation.ok { color: var(--steuertage-high-status-ok); }
+      :host([data-high-contrast]) .validation.warning { color: var(--steuertage-high-status-warning); }
+      :host([data-high-contrast]) :is(.brand-meta a, .developer-credit a, .app-disclaimer a) {
+        color: var(--steuertage-accent-text);
+      }
+      .appearance-settings { margin-top: 16px; }
+      .appearance-settings .section-heading p { margin: 4px 0 0; }
+      .appearance-options {
+        --contrast-position: 0;
+        position: relative; display: inline-grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+        width: min(100%, 350px); box-sizing: border-box; padding: 2px;
+        border: 1px solid var(--steuertage-divider, var(--divider-color));
+        border-radius: 9px; isolation: isolate; touch-action: pan-y; user-select: none;
+      }
+      .appearance-options + p { margin-bottom: 0; }
+      .appearance-settings .appearance-help { margin: 8px 0 0; font-size: 12px; }
+      .appearance-options:has([data-contrast="enhanced"][aria-pressed="true"]) { --contrast-position: 1; }
+      .appearance-options:has([data-contrast="high"][aria-pressed="true"]) { --contrast-position: 2; }
+      .appearance-options::before {
+        content: ""; pointer-events: none; position: absolute; inset: 2px auto 2px 2px;
+        width: calc((100% - 4px) / 3); box-sizing: border-box;
+        border: 1px solid var(--primary-color); border-radius: 7px;
+        background: color-mix(in srgb, var(--primary-color) 12%, transparent);
+        transform: translateX(calc(var(--contrast-position) * 100%));
+        transition: transform 265ms ease;
+      }
+      .appearance-options[data-dragging]::before { transition: none; }
+      .appearance-options .contrast-segment {
+        position: relative; min-width: 0; min-height: 38px; padding: 6px 3px;
+        border: 0; border-radius: 7px; background: transparent;
+        color: var(--steuertage-text, var(--primary-text-color)); font: inherit; font-weight: 600; cursor: pointer;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .appearance-options::before { transition: none; }
+      }
+      .dialog-close-header [autofocus]:focus { outline: none; }
+      [data-person-settings-dialog] .dialog-close-header > h3,
+      .data-management-header > div { min-inline-size: 0; overflow-wrap: anywhere; }
+      /* Match the person editor's close-button inset without moving dialog content. */
+      .data-management-header > .dialog-close-button { margin-block-start: -2px; margin-inline-end: -2px; }
+      @media (max-width: 650px) {
+        [data-config-info-dialog] .dialog-close-button { margin-inline-end: -6px; }
+        .data-management-header > .dialog-close-button { margin-inline-end: -8px; }
+      }
+      @media (max-width: 600px) {
+        [data-config-info-dialog] .dialog-close-button,
+        .data-management-header > .dialog-close-button { margin-block-start: 0; margin-inline-end: -2px; }
+      }
+      dialog.config-info-dialog, dialog.data-management-dialog {
+        background-color: var(--steuertage-dialog-base, light-dark(#fff, #1d2027));
+        background-image: linear-gradient(var(--steuertage-card-background), var(--steuertage-card-background));
       }
       .data-management-dialog [data-automatic-backup] + small { align-self: center; color: var(--secondary-text-color); }
       .config-info-support { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--steuertage-divider, var(--divider-color)); }
@@ -3874,6 +4600,29 @@ class SteuertagePanel extends HTMLElement {
         .person-settings-form button[data-workday] { min-height: 36px; }
     `;
     const headerStyles = `
+      .page .top { display: flex; align-items: center; gap: clamp(6px, 2vw, 14px); margin-block-end: 14px; }
+      .page .top .app-mark { width: clamp(44px, 10vw, 60px); height: clamp(44px, 10vw, 60px); flex: none; margin: 0; }
+      .page .top .brand { display: grid; flex: 1 1 auto; min-width: 0; gap: 3px; text-align: start; justify-items: start; }
+      .page .top .brand h1 { font-size: clamp(18px, 4vw, 24px); white-space: normal; }
+      .page .top .brand p { display: block; overflow: visible; text-align: start; }
+      .page .top .top-actions { display: flex; flex: none; align-items: center; gap: 5px; }
+      @media (max-width: 650px) {
+        .page .top { gap: 10px; padding-inline: 8px; }
+        .page .top ha-menu-button {
+          display: grid;
+          place-items: center;
+          align-self: center;
+          flex: 0 0 44px;
+          width: 44px;
+          height: 44px;
+          --ha-icon-button-size: 40px;
+        }
+        .page .top .app-mark { width: clamp(44px, 9vw, 48px); height: clamp(44px, 9vw, 48px); }
+        .page .top .top-actions { gap: 3px; }
+        .page .top .header-badge { padding: 3px 4px; }
+        .page .top .brand-meta { display: none; }
+      }
+      .config-info-dialog .explanation-card li b { display: block; }
       .top-actions .top-action {
         box-sizing: border-box;
         display: grid;
@@ -4169,7 +4918,7 @@ class SteuertagePanel extends HTMLElement {
           width: auto;
           height: 1px;
         }
-        .calendar-view .person-tabs { margin-bottom: 20px; }
+        .person-navigation { margin-bottom: 20px; }
         .calendar-view .open-review-card { margin-block: 18px 22px; }
         .calendar-view .grid { gap: 5px; grid-template-rows: auto repeat(6, 1fr); }
         .calendar-view .grid .day {
@@ -4408,9 +5157,9 @@ class SteuertagePanel extends HTMLElement {
     `;
     // Keep the stylesheet mounted so replacing the view cannot reset its scroll container.
     if (!this._styles.textContent) {
-      this._styles.textContent = ":host{display:block;height:100vh;height:100dvh;overflow-y:auto;overscroll-behavior:contain;overflow-anchor:none;color:var(--steuertage-text,var(--primary-text-color,#202124));background:var(--steuertage-page-background,var(--lovelace-background,var(--primary-background-color,#f5f6f8)));background-attachment:fixed;min-height:100vh;font-family:var(--paper-font-body1_-_font-family,Roboto,Noto,sans-serif)}.page{max-width:1050px;margin:auto;padding:24px}.top{display:flex;align-items:center;gap:14px;margin-bottom:18px;padding:12px 16px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:16px;background:var(--steuertage-card-background,var(--card-background-color));box-shadow:var(--ha-card-box-shadow,0 1px 3px rgba(0,0,0,.06))}.top .top-info-button{margin-left:auto;flex:0 0 36px}.app-mark{width:46px;height:46px;flex:0 0 46px;overflow:hidden;border-radius:12px}.app-mark img{width:100%;height:100%;object-fit:contain}.developer-credit a{color:inherit;text-decoration:none}.developer-credit a:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}.brand-meta{display:flex;gap:6px;margin-top:5px;color:var(--steuertage-muted,var(--secondary-text-color));font-size:11px}.brand{display:grid;gap:2px}.top h1{font-size:24px;font-weight:500;margin:0}.brand p{margin:0;color:var(--secondary-text-color);font-size:14px}.tabs{display:flex;gap:8px;flex-wrap:wrap;padding:5px;margin:0 0 20px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background));box-shadow:var(--ha-card-box-shadow,0 1px 2px rgba(0,0,0,.05))}.tabs button,.actions button,.month-nav,.today-nav,.multi-select-toggle,.clear-selection{font:inherit;color:var(--primary-text-color);background:var(--ha-card-background,var(--card-background-color,Canvas));border:1px solid var(--divider-color);border-radius:8px;padding:9px 14px;cursor:pointer}.tabs button{border:0;background:transparent}.tabs button.active{color:var(--primary-color);border-color:var(--primary-color);background:var(--steuertage-card-background,var(--card-background-color));box-shadow:0 1px 4px rgba(0,0,0,.12);font-weight:650}.multi-select-toggle[aria-pressed='true']{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color);font-weight:600}.selection-mode-controls{display:flex;align-items:center;gap:8px;flex:none}.clear-selection{color:var(--secondary-text-color);background:transparent}.clear-selection[hidden]{display:none}.actions button.selected-type{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color);font-weight:600;box-shadow:0 0 0 2px var(--primary-color)}.export-check{padding:8px 12px;margin:0 0 14px}.export-check h3{font-size:15px;margin:0 0 4px}.export-check .validation.ok{color:var(--success-color,#2e7d32);font-size:13px;margin:0}.export-check.has-issues{border:1px solid var(--error-color);background:var(--ha-card-background,var(--card-background-color))}.export-check.has-issues h3{color:var(--error-color)}.preset-row{display:flex;flex-wrap:wrap;gap:8px;grid-column:1/-1}.actions button.selected-type{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color);font-weight:600;box-shadow:0 0 0 2px var(--primary-color)}.export-check{padding:8px 12px;margin:0 0 14px}.export-check h3{font-size:15px;margin:0 0 4px}.export-check .validation.ok{color:var(--success-color,#2e7d32);font-size:13px;margin:0}.preset-row{display:flex;flex-wrap:wrap;gap:8px;grid-column:1/-1}.view-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin:0 0 20px}.view-header h2{font-size:26px;line-height:1.2;font-weight:650;margin:2px 0 7px;letter-spacing:-.02em}.view-header p{margin:0;color:var(--steuertage-muted,var(--secondary-text-color));font-size:14px;line-height:1.5}.eyebrow{display:block;color:var(--primary-color);font-size:11px;font-weight:700;letter-spacing:.09em;margin-bottom:4px}.header-badge{border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:999px;padding:7px 11px;color:var(--steuertage-muted,var(--secondary-text-color));font-size:12px;white-space:nowrap}.header-actions{display:flex;align-items:center;gap:8px}.info-icon-button,.dialog-close-button{display:grid;place-items:center;width:36px;height:36px;padding:0;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:50%;background:var(--steuertage-card-background,var(--card-background-color));color:var(--steuertage-text,var(--primary-text-color));font:inherit;font-size:20px;line-height:1;cursor:pointer}.info-icon-button:focus-visible,.dialog-close-button:focus-visible{border-color:var(--primary-color);outline:2px solid var(--primary-color);outline-offset:2px}.config-info-dialog{width:min(620px,calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:86vh;margin:auto;padding:0;overflow:auto;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:18px;background:var(--steuertage-card-background,var(--card-background-color,#fff));color:var(--steuertage-text,var(--primary-text-color));box-shadow:0 18px 60px rgba(0,0,0,.3)}.config-info-dialog::backdrop{background:rgba(0,0,0,.46);backdrop-filter:blur(2px)}.config-info-dialog-content{padding:22px}.config-info-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:14px}.config-info-header h3{margin:2px 0;font-size:20px}.config-info-dialog .explanation-card{margin:0;padding:0;border:0;background:transparent;box-shadow:none}.config-info-links{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px;padding-top:16px;border-top:1px solid var(--steuertage-divider,var(--divider-color))}.config-info-links a{display:inline-flex;align-items:center;padding:9px 12px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:10px;color:var(--primary-color);text-decoration:none;font-weight:600}@media(max-width:600px){.config-info-dialog-content{padding:18px}.config-info-links a{width:100%;justify-content:center}}.config-card{padding:26px;border-radius:18px;background:var(--steuertage-card-background,var(--card-background-color,#fff));box-shadow:var(--ha-card-box-shadow,0 1px 3px rgba(0,0,0,.08))}.config-title{align-items:flex-start}.config-title h3{font-size:18px;font-weight:650}.settings-link{display:inline-flex;align-items:center;gap:6px;border-radius:9px;padding:8px 12px;background:var(--secondary-background-color,var(--primary-background-color));text-decoration:none;font-weight:600}.config-card dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:26px}.config-card dt,.config-card dd,.config-card h3{-webkit-user-select:text;user-select:text}.config-card dl>div{display:flex;flex-direction:column;justify-content:center;gap:11px;min-height:88px;padding:18px 20px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:11px;background:var(--secondary-background-color,var(--steuertage-card-background))}.config-card dt{font-size:12px;line-height:1.4;margin:0;color:var(--steuertage-muted,var(--secondary-text-color))}.config-card dd{font-size:14px;line-height:1.5;font-weight:550;margin:0;overflow-wrap:anywhere}.validation.ok{border-inline-start:3px solid var(--success-color,#43a047)}.validation.warning{border-inline-start:3px solid var(--error-color,#db4437)}.explanation-card{margin-top:20px;padding:20px;border-radius:16px}.export-period,.config-view .config-card{padding:18px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:16px;background:var(--steuertage-card-background,var(--card-background-color,#fff))}.section-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}.section-heading h3{margin:0;font-size:17px}.person-picker{display:flex;align-items:center;gap:10px;padding:8px 12px;border:1px solid var(--primary-color);border-radius:12px;background:var(--secondary-background-color,var(--steuertage-card-background));font-weight:650}.person-picker span{font-size:13px;color:var(--steuertage-muted,var(--secondary-text-color))}.person-picker select{min-width:150px;padding:8px 10px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:8px;background:var(--steuertage-card-background,var(--card-background-color));color:var(--steuertage-text,var(--primary-text-color));font:inherit;font-weight:650}.backup-card{margin-top:18px}.backup-card [data-backup]{font-weight:700}.export-controls{margin:12px 0 0}.preset-row{width:100%;padding:4px 0 6px}.preset-row .export-button{border-radius:999px;background:var(--secondary-background-color,var(--steuertage-card-background));font-weight:600}.export-button{transition:transform .14s ease,box-shadow .14s ease,border-color .14s ease}.export-stats .stat{border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;padding:16px;background:var(--steuertage-card-background,var(--card-background-color,#fff))}.export-stats .stat strong{font-size:24px}.export-check{border-radius:12px}.disclaimer{border-radius:0 10px 10px 0}.app-disclaimer{margin:24px 2px 8px;padding:12px 2px 0;border-top:1px solid var(--steuertage-divider,var(--divider-color));color:var(--steuertage-text,var(--primary-text-color));font-size:11px;line-height:1.55;text-align:center}@media(max-width:700px){.page{padding:14px}.view-header{gap:8px}.view-header h2{font-size:22px}.header-badge{font-size:11px}.config-card dl{grid-template-columns:1fr}.config-title{flex-direction:column}.export-period,.config-view .config-card{padding:14px}ha-card{padding:16px}}ha-card{display:block;background:var(--steuertage-card-background,var(--ha-card-background,var(--card-background-color,#fff)));color:var(--steuertage-text,var(--primary-text-color,#202124));border:1px solid var(--steuertage-divider,var(--divider-color,#dadce0));border-radius:var(--ha-card-border-radius,16px);padding:24px;box-shadow:var(--ha-card-box-shadow,0 2px 8px rgba(0,0,0,.12))}.calendar-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:16px}.calendar-head h2{flex:1;text-align:center;font-size:20px;font-weight:500;margin:0;text-transform:capitalize}.month-nav-group{display:flex;gap:6px;flex:0 0 auto}.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}.weekday{text-align:center;color:var(--secondary-text-color);font-size:13px;padding:8px 0}.legend{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:14px;color:var(--secondary-text-color);font-size:13px}.legend span{display:inline-flex;align-items:center;gap:6px}.legend-dot{width:11px;height:11px;border-radius:50%;display:inline-block}.office-dot{background:var(--info-color,#039be5)}.home-dot{background:var(--success-color,#43a047)}.vacation-dot{background:var(--warning-color,#fbc02d)}.sick-dot{background:var(--error-color,#db4437)}.tracking-dot,.automatic-dot{background:#8b5cf6}.no-work-dot{background:var(--divider-color,#9e9e9e)}.weekday.weekend-label{color:var(--secondary-text-color);font-weight:600}.day{--steuertage-muted-day-opacity:.45;position:relative;min-height:44px;border:1px solid var(--divider-color);border-radius:8px;background:var(--card-background-color);color:var(--primary-text-color);font:inherit;cursor:pointer;-webkit-user-select:none;user-select:none}.day.weekend{background:color-mix(in srgb,var(--card-background-color,Canvas) 95%,var(--primary-text-color,#202124) 5%);border-bottom:2px solid var(--divider-color)}.day.outside{opacity:var(--steuertage-muted-day-opacity)}.day.today{box-shadow:inset 0 0 0 2px var(--secondary-text-color,#6b7280)}.day.mixed .mixed-mark{position:absolute;right:4px;bottom:3px;font-size:8px;line-height:1;font-weight:700;color:var(--secondary-text-color);opacity:.8}.mixed-legend-mark{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:4px;border:1px solid var(--divider-color);font-size:9px;font-style:normal;font-weight:700;color:var(--secondary-text-color)}.mixed-tag{display:inline-block;margin-left:5px;padding:2px 6px;border:1px solid var(--divider-color);border-radius:999px;font-size:10px;font-weight:600;color:var(--secondary-text-color);white-space:nowrap}.day.manual .manual-mark{position:absolute;top:3px;right:4px;font-size:9px;line-height:1;color:var(--secondary-text-color);opacity:.78;pointer-events:none}.manual-legend-mark{display:inline-flex;align-items:center;justify-content:center;font-size:11px;line-height:1;color:var(--secondary-text-color);opacity:.8;font-style:normal}.person-tabs{display:flex;gap:8px;margin:0 0 16px;border-bottom:1px solid var(--divider-color)}.person-tab{font:inherit;color:var(--secondary-text-color);background:transparent;border:0;border-bottom:2px solid transparent;padding:10px 14px;cursor:pointer}.person-tab[aria-pressed='true']{color:var(--primary-color);border-bottom-color:var(--primary-color);font-weight:600}.config-card,.info-card{border:1px solid var(--divider-color);border-radius:10px;padding:16px;margin:14px 0}.config-title{display:flex;justify-content:space-between;align-items:center;gap:12px}.config-title h3,.info-card h3{margin:0 0 8px;font-size:17px;font-weight:500}.config-title a{color:var(--primary-color)}dl{margin:10px 0 0}.config-card dl>div{display:grid;grid-template-columns:minmax(130px,1fr) 2fr;gap:10px;padding:7px 0;border-top:1px solid var(--divider-color)}dt{color:var(--secondary-text-color)}dd{margin:0;overflow-wrap:anywhere}.info-card li{margin:8px 0}.export-controls{display:flex;align-items:end;flex-wrap:wrap;gap:10px;margin:16px 0}.export-controls label{display:grid;gap:5px;color:var(--secondary-text-color)}.export-controls input,.export-controls select,.export-button{font:inherit;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:7px;padding:9px 12px}.export-button{cursor:pointer}.export-button:disabled{opacity:.5;cursor:wait}.export-stats{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:16px}.muted{color:var(--secondary-text-color);font-size:13px}.disclaimer{margin-top:16px;padding:12px 14px;border-inline-start:3px solid var(--warning-color,var(--primary-color));background:var(--secondary-background-color,var(--card-background-color,Canvas));color:var(--secondary-text-color);font-size:13px;line-height:1.5}.date-range{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0}.date-range label{display:grid;gap:5px;color:var(--secondary-text-color)}.date-range input{font:inherit;color:var(--primary-text-color);background:var(--ha-card-background,var(--card-background-color,Canvas));border:1px solid var(--divider-color);border-radius:7px;padding:8px 10px}.calendar-help{margin:8px 0 16px;text-align:center;font-size:12px}.selection-instructions{margin:8px 0 12px}.validation{padding:10px 12px;border-radius:8px;margin-top:12px}.validation.ok{color:var(--success-color,var(--primary-text-color));background:var(--secondary-background-color,var(--card-background-color,Canvas))}.validation.warning{color:var(--error-color,var(--primary-text-color));background:var(--secondary-background-color,var(--card-background-color,Canvas))}.validation ul{margin-bottom:0}.checklist{padding-left:20px}.checklist li{margin:6px 0}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;padding:10px;border-bottom:1px solid var(--divider-color)}th{color:var(--secondary-text-color);font-weight:500}.needs-review{background:var(--secondary-background-color)}.tracking-row{background:var(--secondary-background-color)}.manual-tag{display:inline-block;border-radius:10px;background:var(--secondary-background-color);padding:2px 7px;font-size:12px;color:var(--secondary-text-color)}.text-button{border:0;background:transparent;color:var(--primary-color);font:inherit;cursor:pointer;padding:0}.change-history{margin-top:12px;color:var(--secondary-text-color)}.change-history ul{padding-left:20px}.change-history time{font-variant-numeric:tabular-nums}.day.type-office,.day.type-office_and_home_office{background:var(--info-color,#039be5);color:var(--text-primary-color,#fff)}.day.type-home_office{background:var(--success-color,#43a047);color:var(--text-primary-color,#fff)}.day.type-business_trip{background:#943875;color:#fff}.business-trip-dot{background:var(--steuertage-business-trip-color)}.day.type-vacation{background:var(--warning-color,#fbc02d);color:var(--primary-text-color)}.day.type-sick_leave,.day.type-needs_review{background:var(--error-color,#db4437);color:var(--text-primary-color,#fff)}.stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:0 0 16px}.stat{display:flex;flex-direction:column;gap:4px;background:var(--secondary-background-color,var(--card-background-color));border-radius:8px;padding:10px 12px}.stat span{color:var(--secondary-text-color);font-size:12px}.stat strong{font-size:20px;font-weight:500}.selection{border-top:1px solid var(--divider-color);margin-top:20px;padding-top:12px}.selection h3{font-size:17px;margin:0 0 6px}.selection p{color:var(--secondary-text-color)}.actions{display:flex;flex-wrap:wrap;gap:8px}.actions button{padding:8px 10px}.message:empty{display:none}.message{min-height:1em}ha-card>h2{font-weight:500}.page li{margin:8px 0}@media(max-width:600px){.calendar-head{gap:8px}.calendar-head h2{flex-basis:100%;order:-1}.selection-mode-controls{width:100%}.selection-mode-controls .multi-select-toggle{flex:1}.today-nav{flex:0 0 auto}.page{padding:12px}.day{min-height:38px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.export-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.config-title{align-items:flex-start;flex-direction:column}.grid{gap:3px}.tabs{overflow-x:auto}.tabs button{white-space:nowrap;padding:8px 10px}}.day.type-tracking{background:#8b5cf6;color:#fff}@keyframes steuertage-tracking-pulse{0%{box-shadow:0 0 0 0 rgba(139,92,246,.55)}70%{box-shadow:0 0 0 7px rgba(139,92,246,0)}100%{box-shadow:0 0 0 0 rgba(139,92,246,0)}}@media(max-width:650px){.page{padding:14px}.top{min-width:0}.brand{min-width:0}.brand-meta{flex-wrap:wrap}.config-card{padding:18px}.config-card dl{grid-template-columns:1fr;gap:10px}.config-card dl>div{min-height:0;padding:14px 16px}.legend-shortcuts small{width:100%;margin-left:0}}.calendar-legend{display:grid;gap:14px;margin:18px 8px 20px;padding:16px 18px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background))}.legend-status{display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px}.legend-status>span{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--steuertage-muted,var(--secondary-text-color))}.legend-status>strong{font-size:12px;color:var(--steuertage-text,var(--primary-text-color))}.legend-status small{margin-left:auto;color:var(--steuertage-muted,var(--secondary-text-color));font-size:11px}.legend-status kbd{min-width:19px;padding:2px 6px;text-align:center;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:5px;background:var(--steuertage-card-background,var(--card-background-color));font:inherit;font-size:11px;font-weight:600}.legend-pulse{font-weight:600}.legend-pulse .tracking-dot{animation:steuertage-tracking-pulse 1.8s ease-out infinite}.legend-status>.legend-divider{display:block;flex:0 0 1px;width:1px;height:16px;background:var(--steuertage-divider,var(--divider-color));opacity:.8}/* Compact, consistent configuration rows */.config-card dl{align-items:start;grid-auto-rows:minmax(0,auto);gap:12px;margin-top:20px}.config-card dl>div{display:grid;grid-template-columns:minmax(125px,.9fr) minmax(0,1.5fr);align-items:start;justify-content:initial;gap:8px 14px;min-height:0;padding:14px 16px}.config-card dt{line-height:1.35}.config-card dd{line-height:1.4}@media(max-width:700px){.config-card dl{grid-template-columns:1fr;gap:9px}.config-card dl>div{grid-template-columns:minmax(115px,.8fr) minmax(0,1.2fr);padding:12px 14px}}@media(prefers-reduced-motion:reduce){.legend-pulse .tracking-dot{animation:none}}@media(max-width:650px){.export-period .section-heading{flex-direction:column;align-items:stretch}.person-picker{width:100%;max-width:100%;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr);gap:6px}.person-picker select{width:100%;min-width:0;max-width:100%;box-sizing:border-box}}.backup-feedback{display:flex;align-items:flex-start;gap:12px;margin-top:16px;padding:16px;border:1px solid var(--divider-color);border-radius:14px;background:var(--secondary-background-color,var(--card-background-color))}.backup-feedback-icon{display:grid;place-items:center;width:28px;height:28px;flex:0 0 28px;border-radius:50%;font-weight:700;background:var(--info-color,#1976d2);color:var(--text-primary-color,#fff)}.backup-feedback.success{border-color:var(--success-color,#2e7d32)}.backup-feedback.success .backup-feedback-icon{background:var(--success-color,#2e7d32)}.backup-feedback.error{border-color:var(--error-color,#c62828)}.backup-feedback.error .backup-feedback-icon{background:var(--error-color,#c62828)}.backup-feedback strong{display:block;margin:2px 0 4px}.backup-feedback p{margin:0 0 10px;color:var(--secondary-text-color);line-height:1.5}.backup-actions{display:flex;flex-wrap:wrap;gap:10px}.restore-dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}.export-button.primary{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color);font-weight:600}.dialog-backdrop{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:20px;background:rgba(0,0,0,.48)}.restore-dialog{width:min(560px,100%);max-height:min(90vh,760px);overflow:auto;padding:24px;border:1px solid var(--divider-color);border-radius:18px;background:var(--card-background-color,var(--primary-background-color,Canvas));color:var(--primary-text-color);box-shadow:0 18px 60px rgba(0,0,0,.28)}.restore-dialog h3{font-size:22px;margin:4px 0 12px}.restore-summary{padding:12px 14px;border-radius:12px;background:var(--secondary-background-color,var(--primary-background-color));line-height:1.55}.restore-options{display:grid;gap:10px;margin:18px 0 0;padding:14px;border:1px solid var(--divider-color);border-radius:14px}.restore-options legend{padding:0 6px;font-weight:600}.restore-option{display:flex;align-items:flex-start;gap:12px;padding:12px;border:1px solid var(--divider-color);border-radius:12px;cursor:pointer}.restore-option:has(input:checked){border-color:var(--primary-color);box-shadow:0 0 0 1px var(--primary-color)}.restore-option input{margin:3px 0 0;accent-color:var(--primary-color)}.restore-option span{display:grid;gap:4px}.restore-option small{color:var(--secondary-text-color);line-height:1.45}.restore-progress{color:var(--primary-color);font-weight:600}.open-review-card{display:grid;gap:10px;margin:16px 0;padding:14px 16px;border:1px solid var(--divider-color);border-radius:14px;background:var(--secondary-background-color,var(--card-background-color))}.open-review-heading{display:flex;align-items:center;justify-content:space-between}.open-review-heading>div{display:grid;gap:3px}.open-review-heading strong{font-size:15px}.open-review-count{display:grid;place-items:center;min-width:30px;height:30px;padding:0 8px;border-radius:16px;background:var(--warning-color,#ed9b00);color:var(--text-primary-color,#fff);font-weight:700}.open-review-days{display:flex;flex-wrap:wrap;gap:8px}.review-day-chip{display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--divider-color);border-radius:10px;color:var(--primary-text-color);background:var(--card-background-color);font:inherit;text-align:left;cursor:pointer}.review-day-chip small{color:var(--secondary-text-color)}.review-day-chip.needs-review{border-color:var(--error-color,#c62828)}.review-day-chip.tracking{border-color:var(--primary-color)}.review-more{align-self:center;color:var(--secondary-text-color);font-size:13px}.open-review-card.all-clear{display:flex;align-items:center;gap:10px;color:var(--success-color,#2e7d32)}.open-review-card.all-clear strong,.open-review-card.all-clear small{display:block}.open-review-card.all-clear small{margin-top:3px;color:var(--secondary-text-color)}.open-review-check{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--success-color,#2e7d32);color:var(--text-primary-color,#fff);font-weight:700}@media(max-width:600px){.restore-dialog{padding:18px}.restore-dialog-actions{flex-direction:column-reverse}.restore-dialog-actions button{width:100%}}.app-disclaimer{display:grid;justify-items:center;gap:5px;max-width:820px;margin:30px auto 12px;padding:16px 14px 4px;border-top:1px solid var(--steuertage-divider,var(--divider-color));color:var(--steuertage-text,var(--primary-text-color));font-size:11px;line-height:1.55;text-align:center}.app-disclaimer p{margin:0}.disclaimer-label{color:var(--steuertage-text,var(--primary-text-color));font-size:11px;font-weight:700;letter-spacing:.1em}.disclaimer-caveat{font-weight:600}.calendar-head{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;justify-content:initial;flex-wrap:initial}.selection-mode-controls{grid-column:1;justify-self:start;min-width:0}.calendar-head h2{grid-column:2;min-width:max-content;flex:none}.calendar-navigation{grid-column:3;justify-self:end;display:flex;align-items:center;gap:6px}.data-disclosure{margin:12px 0;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background,var(--card-background-color)))}.data-disclosure>summary{display:grid;grid-template-columns:minmax(0,1fr) clamp(100px,30vw,140px) 16px;align-items:center;gap:12px;padding:15px 18px;cursor:pointer;font-weight:600;list-style:none}.data-disclosure>summary::-webkit-details-marker{display:none}.data-disclosure>summary:after{content:'⌄';justify-self:end;color:var(--secondary-text-color);font-size:18px;transition:transform .16s ease}.data-disclosure[open]>summary:after{transform:rotate(180deg)}.data-disclosure>summary small{margin:0;color:var(--secondary-text-color);font-size:12px;font-weight:500;text-align:center}.data-disclosure[open]>summary{border-bottom:1px solid var(--steuertage-divider,var(--divider-color))}.disclosure-content{padding:4px 16px 16px}.disclosure-content>p:first-child{margin-top:12px}.change-log-list{display:grid;gap:8px;margin:12px 0 0;padding:0;list-style:none}.change-log-list li{display:flex;align-items:center;padding:11px 12px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:10px}.change-log-list li span{display:grid;gap:4px}.change-log-list small{color:var(--secondary-text-color)}@media(max-width:600px){.calendar-head{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:6px}.selection-mode-controls{width:auto}.calendar-head h2{grid-column:2;flex-basis:auto;font-size:16px}.calendar-navigation{gap:4px}.app-disclaimer{margin-top:24px;padding-inline:6px}.data-disclosure>summary{padding:13px 14px;grid-template-columns:minmax(0,1fr) clamp(94px,30vw,120px) 16px}.disclosure-content{padding:4px 10px 12px}}.range-filter{display:grid;gap:10px;margin:14px 0;padding:14px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background,var(--card-background-color)))}.range-filter-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.range-filter-heading>div:first-child{display:grid;gap:3px}.range-filter-heading small,.range-filter>small{color:var(--secondary-text-color);font-size:12px}.range-filter-presets{display:flex;flex-wrap:wrap;gap:6px}.range-filter button{font:inherit;color:var(--primary-text-color);border:1px solid var(--divider-color);border-radius:999px;background:var(--card-background-color);padding:6px 10px;cursor:pointer}@media(max-width:600px){.range-filter-heading{align-items:flex-start;flex-direction:column}.range-filter-presets{width:100%}.range-filter-presets button{flex:1}}.top .data-management-button{margin-left:auto;flex:0 0 36px}.top .top-info-button{margin-left:0;flex:0 0 36px}.data-management-dialog{width:min(680px,calc(100vw - 32px));max-width:none;max-height:min(90dvh,900px);margin:auto;padding:0;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:20px;background:var(--steuertage-card-background,var(--card-background-color));color:var(--steuertage-text,var(--primary-text-color));box-shadow:var(--ha-card-box-shadow,0 16px 48px rgba(0,0,0,.28));overflow:auto}.data-management-dialog::backdrop{background:rgba(0,0,0,.48);backdrop-filter:blur(2px)}.data-management-content{padding:24px}.data-management-header{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin-bottom:18px}.data-management-header h2{margin:4px 0;font-size:22px}.data-management-header p{margin:4px 0;color:var(--secondary-text-color);line-height:1.45}.data-management-header .dialog-close-button{flex:0 0 auto}.data-management-dialog .backup-card,.restore-review-card{display:grid;gap:12px;padding:18px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--card-background-color))}.data-management-dialog .backup-card p,.restore-review-card p{margin:0;line-height:1.55}.data-management-dialog .backup-actions{margin-top:4px}.backup-launch{display:flex;justify-content:flex-end;margin:20px 0}.data-management-dialog .restore-options{margin:8px 0}.data-management-dialog .restore-dialog-actions{margin-top:16px}@media(max-width:600px){.data-management-content{padding:18px}.data-management-header h2{font-size:19px}.data-management-dialog .backup-actions{display:grid}.data-management-dialog .backup-actions button{width:100%}.data-management-dialog .restore-dialog-actions{flex-direction:column-reverse}.data-management-dialog .restore-dialog-actions button{width:100%}}.type-symbol svg{display:block;width:17px;height:17px;fill:currentColor}@media(max-width:650px){.top{display:grid;grid-template-columns:36px 40px minmax(0,1fr);grid-template-rows:auto auto;align-items:center;gap:8px 10px;padding:12px}.top ha-menu-button{grid-column:1;grid-row:1}.top .app-mark{grid-column:2;grid-row:1;width:40px;height:40px;flex:0 0 40px}.top .brand{grid-column:3;grid-row:1;min-width:0;gap:3px}.top .brand h1{font-size:20px;line-height:1.15}.top .brand p{font-size:12px;line-height:1.35}.top .brand-meta{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:10px}.top .data-management-button{grid-column:2;grid-row:2;justify-self:end;margin:0;flex:0 0 36px}.top .top-info-button{grid-column:3;grid-row:2;justify-self:end;margin:0;flex:0 0 36px}}.config-card{box-shadow:none;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background,var(--card-background-color)))}.config-card dl>div{box-shadow:none}.top-actions{display:flex;align-items:center;gap:8px;margin-left:auto;flex:0 0 auto}.top .data-management-button,.top .top-info-button{margin:0;flex:0 0 36px}.config-info-dialog .dialog-close-button{box-sizing:border-box;flex:0 0 36px;min-width:36px;min-height:36px;aspect-ratio:1;border-radius:50%}@media(max-width:650px){.top .top-actions{grid-column:3;grid-row:2;justify-self:end;margin:0}.top .data-management-button,.top .top-info-button{margin:0;flex:0 0 36px}}@media(max-width:650px){:host{height:auto;min-height:100dvh;overflow-y:visible;overscroll-behavior:auto}.page{box-sizing:border-box;min-height:100dvh;padding-bottom:max(10px,env(safe-area-inset-bottom,0px))}.range-filter{display:none}.app-disclaimer{margin-bottom:0}}@media(max-width:650px){.top{grid-template-columns:36px minmax(0,1fr);grid-template-rows:auto auto auto auto;align-items:start}.top ha-menu-button{grid-column:1;grid-row:1;align-self:start}.top .app-mark{grid-column:1/-1;grid-row:2;justify-self:center;width:40px;height:40px;flex:0 0 40px;margin-top:4px}.top .brand{grid-column:1/-1;grid-row:3;min-width:0;gap:3px;text-align:center;justify-items:center}.top .brand h1{font-size:20px;line-height:1.15}.top .brand p{font-size:12px;line-height:1.35}.top .brand-meta{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 10px;font-size:10px}.top .top-actions{grid-column:1/-1;grid-row:4;justify-self:end;margin:10px 0 0}}.app-version-meta{display:none}@media(max-width:650px){.top{grid-template-columns:36px 34px minmax(0,1fr) 72px;grid-template-rows:32px auto;align-items:center;gap:6px;padding:8px 10px;margin-bottom:12px}.top ha-menu-button{grid-column:1;grid-row:1;align-self:center;justify-self:center;width:32px;height:32px;--mdc-icon-size:20px}.top .top-actions{grid-column:3/-1;grid-row:1;justify-self:end;margin:0;gap:4px}.top .app-mark{grid-column:1;grid-row:2;justify-self:start;width:34px;height:34px;flex:0 0 34px;margin:0}.top .brand{grid-column:2/-1;grid-row:2;align-self:center;min-width:0;gap:2px;text-align:left;justify-items:start}.top .brand h1{font-size:17px;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.top .brand p{display:-webkit-box;min-width:0;max-width:100%;overflow:hidden;font-size:11px;line-height:1.2;-webkit-line-clamp:2;-webkit-box-orient:vertical}.top .brand-meta{display:none}.top .info-icon-button{width:32px;height:32px;min-width:32px;min-height:32px;flex:0 0 32px;font-size:17px}.app-version-meta{display:grid;gap:2px;margin:8px 0 0;text-align:center;font-size:10px;line-height:1.4}.range-filter-count{display:none}}@media(max-width:650px){.top{display:grid;box-sizing:border-box;grid-template-columns:38px minmax(0,1fr);grid-template-rows:38px auto;align-items:center;column-gap:12px;row-gap:10px;padding:12px 14px;margin:0 0 14px;min-width:0}.top ha-menu-button{grid-column:1;grid-row:1;justify-self:start;align-self:center;width:36px;height:36px;--mdc-icon-size:22px}.top .top-actions{grid-column:2;grid-row:1;justify-self:end;align-self:center;display:flex;gap:8px;margin:0;min-width:0}.top .data-management-button,.top .top-info-button,.top .info-icon-button{box-sizing:border-box;width:36px;height:36px;min-width:36px;min-height:36px;flex:0 0 36px;margin:0}.top .app-mark{grid-column:1;grid-row:2;justify-self:start;align-self:center;width:38px;height:38px;flex:0 0 38px;margin:0}.top .brand{grid-column:2;grid-row:2;align-self:center;justify-self:stretch;display:grid;min-width:0;max-width:100%;gap:4px;text-align:left;justify-items:start}.top .brand h1{margin:0;font-size:18px;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.top .brand p{display:-webkit-box;min-width:0;max-width:100%;margin:0;overflow:hidden;font-size:11px;line-height:1.3;-webkit-line-clamp:2;-webkit-box-orient:vertical}.top .brand-meta{display:none}.range-filter{display:grid;gap:0;margin:10px 0;padding:0;border:0;background:transparent}.range-filter-count{display:block;padding:8px 12px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:10px;background:var(--secondary-background-color,var(--steuertage-card-background,var(--card-background-color)));color:var(--primary-text-color);font-size:13px;font-weight:600;text-align:center}.range-filter-heading,.range-filter>small{display:none}.app-version-meta{margin:8px 0 0}}" + headerStyles + calendarStyles + buttonHoverStyles;
+      this._styles.textContent = ":host{display:block;height:100vh;height:100dvh;overflow-y:auto;overscroll-behavior:contain;overflow-anchor:none;color:var(--steuertage-text,var(--primary-text-color,#202124));background:var(--steuertage-page-background,var(--lovelace-background,var(--primary-background-color,#f5f6f8)));background-attachment:fixed;min-height:100vh;font-family:var(--paper-font-body1_-_font-family,Roboto,Noto,sans-serif)}.page{max-width:1050px;margin:auto;padding:24px}.top{display:flex;align-items:center;gap:14px;margin-bottom:18px;padding:12px 16px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:16px;background:var(--steuertage-card-background,var(--card-background-color));box-shadow:var(--ha-card-box-shadow,0 1px 3px rgba(0,0,0,.06))}.top .top-info-button{margin-left:auto;flex:0 0 36px}.app-mark{width:46px;height:46px;flex:0 0 46px;overflow:hidden;border-radius:12px}.app-mark img{width:100%;height:100%;object-fit:contain}.developer-credit a{color:inherit;text-decoration:none}.developer-credit a:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}.brand-meta{display:flex;gap:6px;margin-top:5px;color:var(--steuertage-muted,var(--secondary-text-color));font-size:11px}.brand{display:grid;gap:2px}.top h1{font-size:24px;font-weight:500;margin:0}.brand p{margin:0;color:var(--secondary-text-color);font-size:14px}.tabs{display:flex;gap:8px;flex-wrap:wrap;padding:5px;margin:0 0 20px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background));box-shadow:var(--ha-card-box-shadow,0 1px 2px rgba(0,0,0,.05))}.tabs button,.actions button,.month-nav,.today-nav,.multi-select-toggle,.clear-selection{font:inherit;color:var(--primary-text-color);background:var(--ha-card-background,var(--card-background-color,Canvas));border:1px solid var(--divider-color);border-radius:8px;padding:9px 14px;cursor:pointer}.tabs button{border:0;background:transparent}.tabs button.active{color:var(--primary-color);border-color:var(--primary-color);background:var(--steuertage-card-background,var(--card-background-color));box-shadow:0 1px 4px rgba(0,0,0,.12);font-weight:650}.multi-select-toggle[aria-pressed='true']{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color);font-weight:600}.selection-mode-controls{display:flex;align-items:center;gap:8px;flex:none}.clear-selection{color:var(--secondary-text-color);background:transparent}.clear-selection[hidden]{display:none}.actions button.selected-type{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color);font-weight:600;box-shadow:0 0 0 2px var(--primary-color)}.export-check{padding:8px 12px;margin:0 0 14px}.export-check h3{font-size:15px;margin:0 0 4px}.export-check .validation.ok{color:var(--success-color,#2e7d32);font-size:13px;margin:0}.export-check.has-issues{border:1px solid var(--error-color);background:var(--ha-card-background,var(--card-background-color))}.export-check.has-issues h3{color:var(--error-color)}.preset-row{display:flex;flex-wrap:wrap;gap:8px;grid-column:1/-1}.actions button.selected-type{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color);font-weight:600;box-shadow:0 0 0 2px var(--primary-color)}.export-check{padding:8px 12px;margin:0 0 14px}.export-check h3{font-size:15px;margin:0 0 4px}.export-check .validation.ok{color:var(--success-color,#2e7d32);font-size:13px;margin:0}.preset-row{display:flex;flex-wrap:wrap;gap:8px;grid-column:1/-1}.view-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin:0 0 20px}.view-header h2{font-size:26px;line-height:1.2;font-weight:650;margin:2px 0 7px;letter-spacing:-.02em}.view-header p{margin:0;color:var(--steuertage-muted,var(--secondary-text-color));font-size:14px;line-height:1.5}.eyebrow{display:block;color:var(--primary-color);font-size:11px;font-weight:700;letter-spacing:.09em;margin-bottom:4px}.header-badge{border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:999px;padding:7px 11px;color:var(--steuertage-muted,var(--secondary-text-color));font-size:12px;white-space:nowrap}.header-actions{display:flex;align-items:center;gap:8px}.info-icon-button,.dialog-close-button{display:grid;place-items:center;width:36px;height:36px;padding:0;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:50%;background:var(--steuertage-card-background,var(--card-background-color));color:var(--steuertage-text,var(--primary-text-color));font:inherit;font-size:20px;line-height:1;cursor:pointer}.info-icon-button:focus-visible,.dialog-close-button:focus-visible{border-color:var(--primary-color);outline:2px solid var(--primary-color);outline-offset:2px}.config-info-dialog{width:min(620px,calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:86vh;margin:auto;padding:0;overflow:auto;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:18px;color:var(--steuertage-text,var(--primary-text-color));box-shadow:0 18px 60px rgba(0,0,0,.3)}.config-info-dialog::backdrop{background:rgba(0,0,0,.46);backdrop-filter:blur(2px)}.config-info-dialog-content{padding:22px}.config-info-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:14px}.config-info-header h3{margin:2px 0;font-size:20px}.config-info-dialog .explanation-card{margin:0;padding:0;border:0;background:transparent;box-shadow:none}.config-info-links{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px;padding-top:16px;border-top:1px solid var(--steuertage-divider,var(--divider-color))}.config-info-links a{display:inline-flex;align-items:center;padding:9px 12px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:10px;color:var(--primary-color);text-decoration:none;font-weight:600}@media(max-width:600px){.config-info-dialog-content{padding:18px}.config-info-links a{width:100%;justify-content:center}}.config-card{padding:26px;border-radius:18px;background:var(--steuertage-card-background,var(--card-background-color,#fff));box-shadow:var(--ha-card-box-shadow,0 1px 3px rgba(0,0,0,.08))}.config-title{align-items:flex-start}.config-title h3{font-size:18px;font-weight:650}.settings-link{display:inline-flex;align-items:center;gap:6px;border-radius:9px;padding:8px 12px;background:var(--secondary-background-color,var(--primary-background-color));text-decoration:none;font-weight:600}.config-card dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:26px}.config-card dt,.config-card dd,.config-card h3{-webkit-user-select:text;user-select:text}.config-card dl>div{display:flex;flex-direction:column;justify-content:center;gap:11px;min-height:88px;padding:18px 20px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:11px;background:var(--secondary-background-color,var(--steuertage-card-background))}.config-card dt{font-size:12px;line-height:1.4;margin:0;color:var(--steuertage-muted,var(--secondary-text-color))}.config-card dd{font-size:14px;line-height:1.5;font-weight:550;margin:0;overflow-wrap:anywhere}.validation.ok{border-inline-start:3px solid var(--success-color,#43a047)}.validation.warning{border-inline-start:3px solid var(--error-color,#db4437)}.explanation-card{margin-top:20px;padding:20px;border-radius:16px}.export-period,.config-view .config-card{padding:18px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:16px;background:var(--steuertage-card-background,var(--card-background-color,#fff))}.section-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}.section-heading h3{margin:0;font-size:17px}.backup-card{margin-top:18px}.backup-card [data-backup]{font-weight:700}.export-controls{margin:12px 0 0}.preset-row{width:100%;padding:4px 0 6px}.preset-row .export-button{border-radius:999px;background:var(--secondary-background-color,var(--steuertage-card-background));font-weight:600}.export-button{transition:transform .14s ease,box-shadow .14s ease,border-color .14s ease}.export-stats .stat{border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;padding:16px;background:var(--steuertage-card-background,var(--card-background-color,#fff))}.export-stats .stat strong{font-size:24px}.export-check{border-radius:12px}.disclaimer{border-radius:0 10px 10px 0}.app-disclaimer{margin:24px 2px 8px;padding:12px 2px 0;border-top:1px solid var(--steuertage-divider,var(--divider-color));color:var(--steuertage-text,var(--primary-text-color));font-size:11px;line-height:1.55;text-align:center}@media(max-width:700px){.page{padding:14px}.view-header{gap:8px}.view-header h2{font-size:22px}.header-badge{font-size:11px}.config-card dl{grid-template-columns:1fr}.config-title{flex-direction:column}.export-period,.config-view .config-card{padding:14px}ha-card{padding:16px}}ha-card{display:block;background:var(--steuertage-card-background,var(--ha-card-background,var(--card-background-color,#fff)));color:var(--steuertage-text,var(--primary-text-color,#202124));border:1px solid var(--steuertage-divider,var(--divider-color,#dadce0));border-radius:var(--ha-card-border-radius,16px);padding:24px;box-shadow:var(--ha-card-box-shadow,0 2px 8px rgba(0,0,0,.12))}.calendar-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:16px}.calendar-head h2{flex:1;text-align:center;font-size:20px;font-weight:500;margin:0;text-transform:capitalize}.month-nav-group{display:flex;gap:6px;flex:0 0 auto}.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}.weekday{text-align:center;color:var(--secondary-text-color);font-size:13px;padding:8px 0}.legend{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:14px;color:var(--secondary-text-color);font-size:13px}.legend span{display:inline-flex;align-items:center;gap:6px}.legend-dot{width:11px;height:11px;border-radius:50%;display:inline-block}.office-dot{background:var(--info-color,#039be5)}.home-dot{background:var(--success-color,#43a047)}.vacation-dot{background:var(--warning-color,#fbc02d)}.sick-dot{background:var(--error-color,#db4437)}.tracking-dot,.automatic-dot{background:#8b5cf6}.no-work-dot{background:var(--divider-color,#9e9e9e)}.weekday.weekend-label{color:var(--secondary-text-color);font-weight:600}.day{--steuertage-muted-day-opacity:.45;position:relative;min-height:44px;border:1px solid var(--divider-color);border-radius:8px;background:var(--card-background-color);color:var(--primary-text-color);font:inherit;cursor:pointer;-webkit-user-select:none;user-select:none}.day.weekend{background:color-mix(in srgb,var(--card-background-color,Canvas) 95%,var(--primary-text-color,#202124) 5%);border-bottom:2px solid var(--divider-color)}.day.outside{opacity:var(--steuertage-muted-day-opacity)}.day.today{box-shadow:inset 0 0 0 2px var(--secondary-text-color,#6b7280)}.day.mixed .mixed-mark{position:absolute;right:4px;bottom:3px;font-size:8px;line-height:1;font-weight:700;color:var(--secondary-text-color);opacity:.8}.mixed-legend-mark{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:4px;border:1px solid var(--divider-color);font-size:9px;font-style:normal;font-weight:700;color:var(--secondary-text-color)}.mixed-tag{display:inline-block;margin-left:5px;padding:2px 6px;border:1px solid var(--divider-color);border-radius:999px;font-size:10px;font-weight:600;color:var(--secondary-text-color);white-space:nowrap}.day.manual .manual-mark{position:absolute;top:3px;right:4px;font-size:9px;line-height:1;color:var(--secondary-text-color);opacity:.78;pointer-events:none}.manual-legend-mark{display:inline-flex;align-items:center;justify-content:center;font-size:11px;line-height:1;color:var(--secondary-text-color);opacity:.8;font-style:normal}.person-tabs{display:flex;gap:8px;overflow-x:auto;margin:0 0 16px;border-bottom:1px solid var(--divider-color)}.person-tab{flex:0 0 auto;max-inline-size:100%;overflow-wrap:anywhere;font:inherit;color:var(--secondary-text-color);background:transparent;border:0;border-bottom:2px solid transparent;padding:10px 14px;cursor:pointer}.person-tab[aria-pressed='true']{color:var(--primary-color);border-bottom-color:var(--primary-color);font-weight:600}.config-card,.info-card{border:1px solid var(--divider-color);border-radius:10px;padding:16px;margin:14px 0}.config-title{display:flex;justify-content:space-between;align-items:center;gap:12px}.config-title h3,.info-card h3{margin:0 0 8px;font-size:17px;font-weight:500}.config-title a{color:var(--primary-color)}dl{margin:10px 0 0}.config-card dl>div{display:grid;grid-template-columns:minmax(130px,1fr) 2fr;gap:10px;padding:7px 0;border-top:1px solid var(--divider-color)}dt{color:var(--secondary-text-color)}dd{margin:0;overflow-wrap:anywhere}.info-card li{margin:8px 0}.export-controls{display:flex;align-items:end;flex-wrap:wrap;gap:10px;margin:16px 0}.export-controls label{display:grid;gap:5px;color:var(--secondary-text-color)}.export-controls input,.export-controls select,.export-button{font:inherit;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:7px;padding:9px 12px}.export-button{cursor:pointer}.export-button:disabled{opacity:.5;cursor:wait}.export-stats{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:16px}.muted{color:var(--secondary-text-color);font-size:13px}.disclaimer{margin-top:16px;padding:12px 14px;border-inline-start:3px solid var(--warning-color,var(--primary-color));background:var(--secondary-background-color,var(--card-background-color,Canvas));color:var(--secondary-text-color);font-size:13px;line-height:1.5}.date-range{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0}.date-range label{display:grid;gap:5px;color:var(--secondary-text-color)}.date-range input{font:inherit;color:var(--primary-text-color);background:var(--ha-card-background,var(--card-background-color,Canvas));border:1px solid var(--divider-color);border-radius:7px;padding:8px 10px}.calendar-help{margin:8px 0 16px;text-align:center;font-size:12px}.selection-instructions{margin:8px 0 12px}.validation{padding:10px 12px;border-radius:8px;margin-top:12px}.validation.ok{color:var(--success-color,var(--primary-text-color));background:var(--secondary-background-color,var(--card-background-color,Canvas))}.validation.warning{color:var(--error-color,var(--primary-text-color));background:var(--secondary-background-color,var(--card-background-color,Canvas))}.validation ul{margin-bottom:0}.checklist{padding-left:20px}.checklist li{margin:6px 0}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;padding:10px;border-bottom:1px solid var(--divider-color)}th{color:var(--secondary-text-color);font-weight:500}.needs-review{background:var(--secondary-background-color)}.tracking-row{background:var(--secondary-background-color)}.manual-tag{display:inline-block;border-radius:10px;background:var(--secondary-background-color);padding:2px 7px;font-size:12px;color:var(--secondary-text-color)}.text-button{border:0;background:transparent;color:var(--primary-color);font:inherit;cursor:pointer;padding:0}.change-history{margin-top:12px;color:var(--secondary-text-color)}.change-history ul{padding-left:20px}.change-history time{font-variant-numeric:tabular-nums}.day.type-office,.day.type-office_and_home_office{background:var(--info-color,#039be5);color:var(--text-primary-color,#fff)}.day.type-home_office{background:var(--success-color,#43a047);color:var(--text-primary-color,#fff)}.day.type-business_trip{background:#943875;color:#fff}.business-trip-dot{background:var(--steuertage-business-trip-color)}.day.type-vacation{background:var(--warning-color,#fbc02d);color:var(--primary-text-color)}.day.type-sick_leave,.day.type-needs_review{background:var(--error-color,#db4437);color:var(--text-primary-color,#fff)}.stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:0 0 16px}.stat{display:flex;flex-direction:column;gap:4px;background:var(--secondary-background-color,var(--card-background-color));border-radius:8px;padding:10px 12px}.stat span{color:var(--secondary-text-color);font-size:12px}.stat strong{font-size:20px;font-weight:500}.selection{border-top:1px solid var(--divider-color);margin-top:20px;padding-top:12px}.selection h3{font-size:17px;margin:0 0 6px}.selection p{color:var(--secondary-text-color)}.actions{display:flex;flex-wrap:wrap;gap:8px}.actions button{padding:8px 10px}.message:empty{display:none}.message{min-height:1em}ha-card>h2{font-weight:500}.page li{margin:8px 0}@media(max-width:600px){.calendar-head{gap:8px}.calendar-head h2{flex-basis:100%;order:-1}.selection-mode-controls{width:100%}.selection-mode-controls .multi-select-toggle{flex:1}.today-nav{flex:0 0 auto}.page{padding:12px}.day{min-height:38px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.export-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.config-title{align-items:flex-start;flex-direction:column}.grid{gap:3px}.tabs{overflow-x:auto}.tabs button{white-space:nowrap;padding:8px 10px}}.day.type-tracking{background:#8b5cf6;color:#fff}@keyframes steuertage-tracking-pulse{0%{box-shadow:0 0 0 0 rgba(139,92,246,.55)}70%{box-shadow:0 0 0 7px rgba(139,92,246,0)}100%{box-shadow:0 0 0 0 rgba(139,92,246,0)}}@media(max-width:650px){.page{padding:14px}.top{min-width:0}.brand{min-width:0}.brand-meta{flex-wrap:wrap}.config-card{padding:18px}.config-card dl{grid-template-columns:1fr;gap:10px}.config-card dl>div{min-height:0;padding:14px 16px}.legend-shortcuts small{width:100%;margin-left:0}}.calendar-legend{display:grid;gap:14px;margin:18px 8px 20px;padding:16px 18px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background))}.legend-status{display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px}.legend-status>span{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--steuertage-muted,var(--secondary-text-color))}.legend-status>strong{font-size:12px;color:var(--steuertage-text,var(--primary-text-color))}.legend-status small{margin-left:auto;color:var(--steuertage-muted,var(--secondary-text-color));font-size:11px}.legend-status kbd{min-width:19px;padding:2px 6px;text-align:center;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:5px;background:var(--steuertage-card-background,var(--card-background-color));font:inherit;font-size:11px;font-weight:600}.legend-pulse{font-weight:600}.legend-pulse .tracking-dot{animation:steuertage-tracking-pulse 1.8s ease-out infinite}.legend-status>.legend-divider{display:block;flex:0 0 1px;width:1px;height:16px;background:var(--steuertage-divider,var(--divider-color));opacity:.8}/* Compact, consistent configuration rows */.config-card dl{align-items:start;grid-auto-rows:minmax(0,auto);gap:12px;margin-top:20px}.config-card dl>div{display:grid;grid-template-columns:minmax(125px,.9fr) minmax(0,1.5fr);align-items:start;justify-content:initial;gap:8px 14px;min-height:0;padding:14px 16px}.config-card dt{line-height:1.35}.config-card dd{line-height:1.4}@media(max-width:700px){.config-card dl{grid-template-columns:1fr;gap:9px}.config-card dl>div{grid-template-columns:minmax(115px,.8fr) minmax(0,1.2fr);padding:12px 14px}}@media(prefers-reduced-motion:reduce){.legend-pulse .tracking-dot{animation:none}}@media(max-width:650px){.export-period .section-heading{flex-direction:column;align-items:stretch}}.backup-feedback{display:flex;align-items:flex-start;gap:12px;margin-top:16px;padding:16px;border:1px solid var(--divider-color);border-radius:14px;background:var(--secondary-background-color,var(--card-background-color))}.backup-feedback-icon{display:grid;place-items:center;width:28px;height:28px;flex:0 0 28px;border-radius:50%;font-weight:700;background:var(--info-color,#1976d2);color:var(--text-primary-color,#fff)}.backup-feedback.success{border-color:var(--success-color,#2e7d32)}.backup-feedback.success .backup-feedback-icon{background:var(--success-color,#2e7d32)}.backup-feedback.error{border-color:var(--error-color,#c62828)}.backup-feedback.error .backup-feedback-icon{background:var(--error-color,#c62828)}.backup-feedback strong{display:block;margin:2px 0 4px}.backup-feedback p{margin:0 0 10px;color:var(--secondary-text-color);line-height:1.5}.backup-actions{display:flex;flex-wrap:wrap;gap:10px}.restore-dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}.export-button.primary{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color);font-weight:600}.dialog-backdrop{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:20px;background:rgba(0,0,0,.48)}.restore-dialog{width:min(560px,100%);max-height:min(90vh,760px);overflow:auto;padding:24px;border:1px solid var(--divider-color);border-radius:18px;background:var(--card-background-color,var(--primary-background-color,Canvas));color:var(--primary-text-color);box-shadow:0 18px 60px rgba(0,0,0,.28)}.restore-dialog h3{font-size:22px;margin:4px 0 12px}.restore-summary{padding:12px 14px;border-radius:12px;background:var(--secondary-background-color,var(--primary-background-color));line-height:1.55}.restore-options{display:grid;gap:10px;margin:18px 0 0;padding:14px;border:1px solid var(--divider-color);border-radius:14px}.restore-options legend{padding:0 6px;font-weight:600}.restore-option{display:flex;align-items:flex-start;gap:12px;padding:12px;border:1px solid var(--divider-color);border-radius:12px;cursor:pointer}.restore-option:has(input:checked){border-color:var(--primary-color);box-shadow:0 0 0 1px var(--primary-color)}.restore-option input{margin:3px 0 0;accent-color:var(--primary-color)}.restore-option span{display:grid;gap:4px}.restore-option small{color:var(--secondary-text-color);line-height:1.45}.restore-progress{color:var(--primary-color);font-weight:600}.open-review-card{display:grid;gap:10px;margin:16px 0;padding:14px 16px;border:1px solid var(--divider-color);border-radius:14px;background:var(--secondary-background-color,var(--card-background-color))}.open-review-heading{display:flex;align-items:center;justify-content:space-between}.open-review-heading>div{display:grid;gap:3px}.open-review-heading strong{font-size:15px}.open-review-count{display:grid;place-items:center;min-width:30px;height:30px;padding:0 8px;border-radius:16px;background:var(--warning-color,#ed9b00);color:var(--text-primary-color,#fff);font-weight:700}.open-review-days{display:flex;flex-wrap:wrap;gap:8px}.review-day-chip{display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--divider-color);border-radius:10px;color:var(--primary-text-color);background:var(--card-background-color);font:inherit;text-align:left;cursor:pointer}.review-day-chip small{color:var(--secondary-text-color)}.review-day-chip.needs-review{border-color:var(--error-color,#c62828)}.review-day-chip.tracking{border-color:var(--primary-color)}.review-more{align-self:center;color:var(--secondary-text-color);font-size:13px}.open-review-card.all-clear{display:flex;align-items:center;gap:10px;color:var(--success-color,#2e7d32)}.open-review-card.all-clear strong,.open-review-card.all-clear small{display:block}.open-review-card.all-clear small{margin-top:3px;color:var(--secondary-text-color)}.open-review-check{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--success-color,#2e7d32);color:var(--text-primary-color,#fff);font-weight:700}@media(max-width:600px){.restore-dialog{padding:18px}.restore-dialog-actions{flex-direction:column-reverse}.restore-dialog-actions button{width:100%}}.app-disclaimer{display:grid;justify-items:center;gap:5px;max-width:820px;margin:30px auto 12px;padding:16px 14px 4px;border-top:1px solid var(--steuertage-divider,var(--divider-color));color:var(--steuertage-text,var(--primary-text-color));font-size:11px;line-height:1.55;text-align:center}.app-disclaimer p{margin:0}.disclaimer-label{color:var(--steuertage-text,var(--primary-text-color));font-size:11px;font-weight:700;letter-spacing:.1em}.disclaimer-caveat{font-weight:600}.calendar-head{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;justify-content:initial;flex-wrap:initial}.selection-mode-controls{grid-column:1;justify-self:start;min-width:0}.calendar-head h2{grid-column:2;min-width:max-content;flex:none}.calendar-navigation{grid-column:3;justify-self:end;display:flex;align-items:center;gap:6px}.data-disclosure{margin:12px 0;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background,var(--card-background-color)))}.data-disclosure>summary{display:grid;grid-template-columns:minmax(0,1fr) clamp(100px,30vw,140px) 16px;align-items:center;gap:12px;padding:15px 18px;cursor:pointer;font-weight:600;list-style:none}.data-disclosure>summary::-webkit-details-marker{display:none}.data-disclosure>summary:after{content:'⌄';justify-self:end;color:var(--secondary-text-color);font-size:18px;transition:transform .16s ease}.data-disclosure[open]>summary:after{transform:rotate(180deg)}.data-disclosure>summary small{margin:0;color:var(--secondary-text-color);font-size:12px;font-weight:500;text-align:center}.data-disclosure[open]>summary{border-bottom:1px solid var(--steuertage-divider,var(--divider-color))}.disclosure-content{padding:4px 16px 16px}.disclosure-content>p:first-child{margin-top:12px}.change-log-list{display:grid;gap:8px;margin:12px 0 0;padding:0;list-style:none}.change-log-list li{display:flex;align-items:center;padding:11px 12px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:10px}.change-log-list li span{display:grid;gap:4px}.change-log-list small{color:var(--secondary-text-color)}@media(max-width:600px){.calendar-head{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:6px}.selection-mode-controls{width:auto}.calendar-head h2{grid-column:2;flex-basis:auto;font-size:16px}.calendar-navigation{gap:4px}.app-disclaimer{margin-top:24px;padding-inline:6px}.data-disclosure>summary{padding:13px 14px;grid-template-columns:minmax(0,1fr) clamp(94px,30vw,120px) 16px}.disclosure-content{padding:4px 10px 12px}}.range-filter{display:grid;gap:10px;margin:14px 0;padding:14px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background,var(--card-background-color)))}.range-filter-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.range-filter-heading>div:first-child{display:grid;gap:3px}.range-filter-heading small,.range-filter>small{color:var(--secondary-text-color);font-size:12px}.range-filter-presets{display:flex;flex-wrap:wrap;gap:6px}.range-filter button{font:inherit;color:var(--primary-text-color);border:1px solid var(--divider-color);border-radius:999px;background:var(--card-background-color);padding:6px 10px;cursor:pointer}@media(max-width:600px){.range-filter-heading{align-items:flex-start;flex-direction:column}.range-filter-presets{width:100%}.range-filter-presets button{flex:1}}.top .data-management-button{margin-left:auto;flex:0 0 36px}.top .top-info-button{margin-left:0;flex:0 0 36px}.data-management-dialog{width:min(680px,calc(100vw - 32px));max-width:none;max-height:min(90dvh,900px);margin:auto;padding:0;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:20px;color:var(--steuertage-text,var(--primary-text-color));box-shadow:var(--ha-card-box-shadow,0 16px 48px rgba(0,0,0,.28));overflow:auto}.data-management-dialog::backdrop{background:rgba(0,0,0,.48);backdrop-filter:blur(2px)}.data-management-content{padding:24px}.data-management-header{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin-bottom:18px}.data-management-header h2{margin:4px 0;font-size:22px}.data-management-header p{margin:4px 0;color:var(--secondary-text-color);line-height:1.45}.data-management-dialog .backup-card,.restore-review-card{display:grid;gap:12px;padding:18px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--card-background-color))}.data-management-dialog .backup-card p,.restore-review-card p{margin:0;line-height:1.55}.data-management-dialog .backup-actions{margin-top:4px}.backup-launch{display:flex;justify-content:flex-end;margin:20px 0}.data-management-dialog .restore-options{margin:8px 0}.data-management-dialog .restore-dialog-actions{margin-top:16px}@media(max-width:600px){.data-management-content{padding:18px}.data-management-header h2{font-size:19px}.data-management-dialog .backup-actions{display:grid}.data-management-dialog .backup-actions button{width:100%}.data-management-dialog .restore-dialog-actions{flex-direction:column-reverse}.data-management-dialog .restore-dialog-actions button{width:100%}}.type-symbol svg{display:block;width:17px;height:17px;fill:currentColor}@media(max-width:650px){.top{display:grid;grid-template-columns:36px 40px minmax(0,1fr);grid-template-rows:auto auto;align-items:center;gap:8px 10px;padding:12px}.top ha-menu-button{grid-column:1;grid-row:1}.top .app-mark{grid-column:2;grid-row:1;width:40px;height:40px;flex:0 0 40px}.top .brand{grid-column:3;grid-row:1;min-width:0;gap:3px}.top .brand h1{font-size:20px;line-height:1.15}.top .brand p{font-size:12px;line-height:1.35}.top .brand-meta{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:10px}.top .data-management-button{grid-column:2;grid-row:2;justify-self:end;margin:0;flex:0 0 36px}.top .top-info-button{grid-column:3;grid-row:2;justify-self:end;margin:0;flex:0 0 36px}}.config-card{box-shadow:none;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background,var(--card-background-color)))}.config-card dl>div{box-shadow:none}.top-actions{display:flex;align-items:center;gap:8px;margin-left:auto;flex:0 0 auto}.top .data-management-button,.top .top-info-button{margin:0;flex:0 0 36px}.dialog-close-header>.dialog-close-button,.config-info-dialog [data-remove-computer]{box-sizing:border-box;flex:0 0 36px;min-width:36px;min-height:36px;aspect-ratio:1;border-radius:50%}@media(max-width:650px){.top .top-actions{grid-column:3;grid-row:2;justify-self:end;margin:0}.top .data-management-button,.top .top-info-button{margin:0;flex:0 0 36px}}@media(max-width:650px){:host{height:auto;min-height:100dvh;overflow-y:visible;overscroll-behavior:auto}.page{box-sizing:border-box;min-height:100dvh;padding-bottom:max(10px,env(safe-area-inset-bottom,0px))}.range-filter{display:none}.app-disclaimer{margin-bottom:0}}@media(max-width:650px){.top{grid-template-columns:36px minmax(0,1fr);grid-template-rows:auto auto auto auto;align-items:start}.top ha-menu-button{grid-column:1;grid-row:1;align-self:start}.top .app-mark{grid-column:1/-1;grid-row:2;justify-self:center;width:40px;height:40px;flex:0 0 40px;margin-top:4px}.top .brand{grid-column:1/-1;grid-row:3;min-width:0;gap:3px;text-align:center;justify-items:center}.top .brand h1{font-size:20px;line-height:1.15}.top .brand p{font-size:12px;line-height:1.35}.top .brand-meta{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 10px;font-size:10px}.top .top-actions{grid-column:1/-1;grid-row:4;justify-self:end;margin:10px 0 0}}.app-version-meta{display:none}@media(max-width:650px){.top{grid-template-columns:36px 34px minmax(0,1fr) 72px;grid-template-rows:32px auto;align-items:center;gap:6px;padding:8px 10px;margin-bottom:12px}.top ha-menu-button{grid-column:1;grid-row:1;align-self:center;justify-self:center;width:32px;height:32px;--mdc-icon-size:20px}.top .top-actions{grid-column:3/-1;grid-row:1;justify-self:end;margin:0;gap:4px}.top .app-mark{grid-column:1;grid-row:2;justify-self:start;width:34px;height:34px;flex:0 0 34px;margin:0}.top .brand{grid-column:2/-1;grid-row:2;align-self:center;min-width:0;gap:2px;text-align:left;justify-items:start}.top .brand h1{font-size:17px;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.top .brand p{display:-webkit-box;min-width:0;max-width:100%;overflow:hidden;font-size:11px;line-height:1.2;-webkit-line-clamp:2;-webkit-box-orient:vertical}.top .brand-meta{display:none}.top .info-icon-button{width:32px;height:32px;min-width:32px;min-height:32px;flex:0 0 32px;font-size:17px}.app-version-meta{display:grid;gap:2px;margin:8px 0 0;text-align:center;font-size:10px;line-height:1.4}.range-filter-count{display:none}}@media(max-width:650px){.top{display:grid;box-sizing:border-box;grid-template-columns:38px minmax(0,1fr);grid-template-rows:38px auto;align-items:center;column-gap:12px;row-gap:10px;padding:12px 14px;margin:0 0 14px;min-width:0}.top ha-menu-button{grid-column:1;grid-row:1;justify-self:start;align-self:center;width:36px;height:36px;--mdc-icon-size:22px}.top .top-actions{grid-column:2;grid-row:1;justify-self:end;align-self:center;display:flex;gap:8px;margin:0;min-width:0}.top .data-management-button,.top .top-info-button,.top .info-icon-button{box-sizing:border-box;width:36px;height:36px;min-width:36px;min-height:36px;flex:0 0 36px;margin:0}.top .app-mark{grid-column:1;grid-row:2;justify-self:start;align-self:center;width:38px;height:38px;flex:0 0 38px;margin:0}.top .brand{grid-column:2;grid-row:2;align-self:center;justify-self:stretch;display:grid;min-width:0;max-width:100%;gap:4px;text-align:left;justify-items:start}.top .brand h1{margin:0;font-size:18px;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.top .brand p{display:-webkit-box;min-width:0;max-width:100%;margin:0;overflow:hidden;font-size:11px;line-height:1.3;-webkit-line-clamp:2;-webkit-box-orient:vertical}.top .brand-meta{display:none}.range-filter{display:grid;gap:0;margin:10px 0;padding:0;border:0;background:transparent}.range-filter-count{display:block;padding:8px 12px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:10px;background:var(--secondary-background-color,var(--steuertage-card-background,var(--card-background-color)));color:var(--primary-text-color);font-size:13px;font-weight:600;text-align:center}.range-filter-heading,.range-filter>small{display:none}.app-version-meta{margin:8px 0 0}}" + headerStyles + calendarStyles + buttonHoverStyles;
     }
-    this._updateView("<div class='page'><div class='top'><ha-menu-button></ha-menu-button><div class='app-mark'><img src='/steuertage_brand/icon.png?v=" + encodeURIComponent(this._panel?.config?.version || "") + "' alt='' loading='lazy'></div><div class='brand'><h1>Steuertage</h1><p>Arbeitsstätte- und Homeoffice-Tage für die Steuererklärung erfassen.</p><div class='brand-meta'><span>Version " + this._escape(this._panel?.config?.version || "–") + "</span><span class='developer-credit'><span aria-hidden='true'>•</span> Entwickelt von <a href='https://github.com/mongrelX15' target='_blank' rel='noopener noreferrer'>mongrelX15</a></span></div></div><div class='top-actions'>" + buildBadge + "<button type='button' class='top-action' data-action='config-info' aria-label='Funktionsweise anzeigen' title='Funktionsweise anzeigen'><ha-icon icon='mdi:information-outline' aria-hidden='true'></ha-icon></button></div></div><div class='tabs'><button data-tab='calendar' class='" + (tab === "calendar" ? "active" : "") + "'>Kalender</button><button data-tab='config' class='" + (tab === "config" ? "active" : "") + "'>" + this._settingsText("Arbeitsprofil", "Work profile") + "</button><button data-tab='export' class='" + (tab === "export" ? "active" : "") + "'>Daten &amp; Export</button></div>" + this._frontendNoticeMarkup() + content + "<footer class='app-disclaimer'><span class='disclaimer-label'>HINWEIS!</span><p>" + this._escape("Steuertage unterstützt die automatische Erfassung relevanter Daten auf Grundlage der in Home Assistant vorhandenen Erkennung.") + "</p><p>" + this._escape("Für Richtigkeit und Vollständigkeit Ihrer Steuererklärung tragen Sie die volle Verantwortung.") + "</p><span class='disclaimer-caveat'>Alle Angaben ohne Gewähr.</span><div class='app-version-meta'><span>Version " + this._escape(this._panel?.config?.version || "–") + "</span><span class='developer-credit'><span aria-hidden='true'>•</span> Entwickelt von <a href='https://github.com/mongrelX15' target='_blank' rel='noopener noreferrer'>mongrelX15</a></span></div></footer></div>");
+    this._updateView("<div class='page'><div class='top'><ha-menu-button></ha-menu-button><button type='button' class='app-mark' data-action='berta' aria-label='" + this._settingsText("Berta zeigen", "Show Berta") + "'><img src='/steuertage_brand/icon.png?v=" + encodeURIComponent(this._panel?.config?.version || "") + "' alt='' loading='lazy'><span data-berta-face aria-hidden='true'></span></button><div class='brand'><h1>Steuertage</h1><p>" + this._settingsText("Deine Arbeitstage für die Steuererklärung", "Your workdays for your tax return") + "</p><div class='brand-meta'><span>Version " + this._escape(this._panel?.config?.version || "–") + "</span><span class='developer-credit'><span aria-hidden='true'>•</span> Entwickelt von <a href='https://github.com/mongrelX15' target='_blank' rel='noopener noreferrer'>mongrelX15</a></span></div></div><div class='top-actions'>" + buildBadge + "<button type='button' class='top-action' data-action='config-info' aria-label='Funktionsweise anzeigen' title='Funktionsweise anzeigen'><ha-icon icon='mdi:information-outline' aria-hidden='true'></ha-icon></button></div></div><div class='tabs'><button data-tab='calendar' class='" + (tab === "calendar" ? "active" : "") + "'>" + calendarTitle + "</button><button data-tab='config' class='" + (tab === "config" ? "active" : "") + "'>" + this._settingsText("Konfiguration", "Configuration") + "</button><button data-tab='export' class='" + (tab === "export" ? "active" : "") + "'>" + this._settingsText("Daten &amp; Export", "Data &amp; Export") + "</button></div>" + this._frontendNoticeMarkup() + content + "<footer class='app-disclaimer'><span class='disclaimer-label'>HINWEIS!</span><p>" + this._escape("Steuertage unterstützt die automatische Erfassung relevanter Daten auf Grundlage der in Home Assistant vorhandenen Erkennung.") + "</p><p>" + this._escape("Für Richtigkeit und Vollständigkeit Ihrer Steuererklärung tragen Sie die volle Verantwortung.") + "</p><span class='disclaimer-caveat'>Alle Angaben ohne Gewähr.</span><div class='app-version-meta'><span>Version " + this._escape(this._panel?.config?.version || "–") + "</span><span class='developer-credit'><span aria-hidden='true'>•</span> Entwickelt von <a href='https://github.com/mongrelX15' target='_blank' rel='noopener noreferrer'>mongrelX15</a></span></div></footer></div>");
     for (const { element, top } of scrollPositions) {
       if (element.scrollTop !== top) element.scrollTop = top;
     }
@@ -4425,6 +5174,9 @@ class SteuertagePanel extends HTMLElement {
     }
     this.shadowRoot.querySelector("[data-action='reload-frontend']")?.addEventListener("click",
       () => window.location.reload(), { signal: this._viewListeners.signal });
+    const berta = this._view.querySelector("[data-action='berta']");
+    berta.addEventListener("click", () => this._activateBerta(berta.querySelector("[data-berta-face]")),
+      { signal: this._viewListeners.signal });
     const menu = this.shadowRoot.querySelector("ha-menu-button");
     if (menu) menu.hass = this._hass;
     this.shadowRoot.querySelectorAll("details[data-disclosure-id]").forEach((details) => details.addEventListener("toggle", () => {
@@ -4452,12 +5204,14 @@ class SteuertagePanel extends HTMLElement {
       if (this._tab === "calendar") this._loadEvents();
       if (this._tab === "export") this._loadExportEvents();
     }, { signal: this._viewListeners.signal }));
+    this._bindContrastSlider();
     this.shadowRoot.querySelectorAll("[data-edit-person]").forEach((button) => {
       button.addEventListener("click", () => this._editPersonSettings(button.dataset.editPerson), { signal: this._viewListeners.signal });
     });
     this._renderDialog("[data-action='config-info']", this._configInfoMarkup());
     this._renderDialog("[data-open-data-management]", this._dataManagementMarkup(calendars),
       (dialog) => this._bindBackupActions(dialog), () => this._loadAutomaticBackups());
+    this._syncEnhancedInk();
     this._cancelCalendarDrag?.();
     let dragMoved = false;
     const mobileCalendar = window.matchMedia("(max-width: 650px)");
@@ -4557,16 +5311,13 @@ class SteuertagePanel extends HTMLElement {
       this._render();
       this._loadEvents();
     }, { signal: this._viewListeners.signal });
-    this.shadowRoot.querySelectorAll("[data-calendar]").forEach((button) => button.addEventListener("click", async () => {
+    this.shadowRoot.querySelectorAll("[data-calendar]").forEach(button => button.addEventListener("click", () => {
       const nextCalendar = button.dataset.calendar;
       if (nextCalendar === this._calendarEntityId) return;
-      this._calendarEntityId = nextCalendar;
-      this._calendarInitialized = true;
-      this._loadedCalendarYear = "";
-      this._events = [];
-      this._clearDateSelection();
+      this._setCalendarSelection(nextCalendar);
       this._render();
-      await this._loadEvents();
+      if (this._tab === "calendar") this._loadEvents();
+      if (this._tab === "export") this._loadExportEvents();
     }, { signal: this._viewListeners.signal }));
     this.shadowRoot.querySelectorAll("[data-period]").forEach((button) => button.addEventListener("click", () => {
       const today = new Date();
@@ -4601,15 +5352,6 @@ class SteuertagePanel extends HTMLElement {
         this._exportKey = ""; this._exportEvents = null; this._loadExportEvents();
       }, { signal: this._viewListeners.signal });
     });
-    this.shadowRoot.querySelector("[data-export-calendar]")?.addEventListener("change", (event) => {
-      this._calendarEntityId = event.target.value; this._calendarInitialized = true;
-      this._loadedCalendarYear = ""; this._events = []; this._exportKey = ""; this._exportEvents = null;
-      this._historicalStatus = "";
-      this._clearDateSelection();
-      this._render();
-      if (this._tab === "calendar") this._loadEvents();
-      if (this._tab === "export") this._loadExportEvents();
-    }, { signal: this._viewListeners.signal });
     this.shadowRoot.querySelectorAll("[data-download]").forEach((button) => button.addEventListener("click", () => this._downloadExport(button.dataset.download), { signal: this._viewListeners.signal }));
     const openReviewDate = (date) => {
       const [year, month] = date.split("-").map(Number);
