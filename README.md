@@ -1,10 +1,9 @@
 # Steuertage
 
-**Beta-Branch · v1.1.0-beta.3.** Dieser Stand ist im Branch `beta` verfügbar. Für diese Version gibt es derzeit keinen veröffentlichten Beta-Release.
+**Branch `beta` · stabiler Integrationsstand v1.1.1.**
 
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-Integration-41BDF5?logo=homeassistant&logoColor=white)](https://www.home-assistant.io/)
-![Beta](https://img.shields.io/badge/Beta-v1.1.0--beta.3-orange)
-[![Stabile Version](https://img.shields.io/badge/Stabile%20Version-v1.1.0-blue)](https://github.com/mongrelX15/Steuertage/releases/tag/v1.1.0)
+[![Stabile Version](https://img.shields.io/badge/Stabile%20Version-v1.1.1-blue)](https://github.com/mongrelX15/Steuertage/releases/tag/v1.1.1)
 [![Lizenz](https://img.shields.io/github/license/mongrelX15/Steuertage)](LICENSE)
 
 **Steuertage** hilft dabei, Arbeitsstätte- und Homeoffice-Tage für die Steuererklärung in Home Assistant zu erfassen und auszuwerten. Die Integration erkennt Tage anhand deiner Zonen, optional deines Homeoffice-Signals und eines optionalen Arbeitskalenders. Im Seitenleisten-Panel kannst du Tage prüfen und manuell ändern, Auswertungen erstellen und deine Daten sichern.
@@ -20,6 +19,7 @@
 - **Arbeitsstätte und Homeoffice automatisch erfassen.** Pro Person kannst du mehrere Arbeitsstätten und Arbeitsrechner hinterlegen. Überlappende Zeiten werden einmal gezählt. Regelmäßige Arbeitstage und Mindestdauer sind pro Person einstellbar.
 - **Tage im Kalender prüfen und korrigieren.** Eigene Kalender für mehrere Personen, Monats- und Jahresstatistik, gesetzliche Feiertage sowie Mehrfach- und Bereichsauswahl helfen dir beim Überblick. Manuelle Tagesarten gelten für Kalender, Statistik und Export.
 - **Auswertungen und Sicherungen erstellen.** Exportiere einen Zeitraum als CSV, TXT, HTML oder PDF. Vollsicherungen lassen sich manuell erstellen und wiederherstellen. Steuertage erstellt zudem wöchentlich eine lokale Sicherung.
+- **Darstellung anpassen.** Wähle unter „Erscheinungsbild“ zwischen Standard, Erhöht und Hoch. Die Kontraststufe wird pro Home-Assistant-Benutzer gespeichert.
 - **In Home Assistant nutzen.** Ein Einrichtungsassistent führt durch die Konfiguration. Die Oberfläche unterstützt Deutsch und Englisch, Desktop und Mobilgeräte sowie helle und dunkle Home-Assistant-Themes.
 
 ## Installation
@@ -33,7 +33,7 @@ Die stabile Version von Steuertage ist im offiziellen Marketplace (ehemals HACS)
 
 Falls Steuertage nicht in der Marketplace-Suche erscheint, kannst du alternativ `mongrelX15/Steuertage` über **Benutzerdefinierte Repositories** als Repository vom Typ **Integration** hinzufügen.
 
-Die stabile Version findest du unter [v1.1.0 auf GitHub](https://github.com/mongrelX15/Steuertage/releases/tag/v1.1.0). Für eine manuelle Installation kopiere `custom_components/steuertage` nach `<config>/custom_components/steuertage` und starte Home Assistant neu.
+Die stabile Version findest du unter [v1.1.1 auf GitHub](https://github.com/mongrelX15/Steuertage/releases/tag/v1.1.1). Für eine manuelle Installation kopiere `custom_components/steuertage` nach `<config>/custom_components/steuertage` und starte Home Assistant neu.
 
 ## Einrichtung und Arbeitsprofil
 

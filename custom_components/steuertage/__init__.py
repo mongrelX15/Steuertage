@@ -20,8 +20,10 @@ from homeassistant.helpers.event import (
     async_track_time_change,
 )
 
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from .appearance import CONTRAST_LEVELS, AppearancePreferences
 from .backups import AutomaticBackups, async_full_backup, async_restore_histories, backup_people, person_backup
 from .const import (
     CONF_DEVICE_TRACKER,
@@ -69,6 +71,32 @@ async def _async_setup_panel(hass: HomeAssistant) -> None:
             ]
         )
         panel_data["static_registered"] = True
+
+    if "appearance_preferences" not in panel_data:
+        preferences = AppearancePreferences(Store(hass, 1, f"{DOMAIN}.appearance"))
+        panel_data["appearance_preferences"] = preferences
+
+        @websocket_api.websocket_command(
+            {
+                vol.Required("type"): "steuertage/appearance",
+                vol.Optional("contrast"): vol.In(CONTRAST_LEVELS),
+            }
+        )
+        @websocket_api.async_response
+        async def appearance(
+            _hass: HomeAssistant,
+            connection: websocket_api.ActiveConnection,
+            msg: dict[str, Any],
+        ) -> None:
+            """Read or update the authenticated user's display preference."""
+            try:
+                mode = await preferences.async_contrast(connection.user.id, msg.get("contrast"))
+            except OSError:
+                connection.send_error(msg["id"], "appearance_storage_failed", "Could not store appearance preferences.")
+                return
+            connection.send_result(msg["id"], {"contrast": mode})
+
+        websocket_api.async_register_command(hass, appearance)
 
     if not panel_data.get("backup_commands_registered"):
         backups = panel_data["automatic_backups"] = AutomaticBackups(hass)
