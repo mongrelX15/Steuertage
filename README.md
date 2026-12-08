@@ -2,7 +2,7 @@
 
 <p align="center">
 <a href="https://www.home-assistant.io/"><img src="https://img.shields.io/badge/Home%20Assistant-Integration-41BDF5?logo=homeassistant&logoColor=white" alt="Home Assistant"></a>
-<a href="https://github.com/mongrelX15/Steuertage/releases/latest"><img src="https://img.shields.io/github/v/release/mongrelX15/Steuertage?label=Stabile%20Version" alt="Stabile Version"></a>
+<a href="https://github.com/mongrelX15/Steuertage/releases/latest"><img src="https://img.shields.io/github/v/release/mongrelX15/Steuertage?label=Version" alt="Version"></a>
 <a href="LICENSE"><img src="https://img.shields.io/github/license/mongrelX15/Steuertage" alt="Lizenz"></a>
 </p>
 
