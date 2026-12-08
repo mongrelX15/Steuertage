@@ -36,7 +36,7 @@ Steuertage verbindet die in Home Assistant bereits vorhandenen Standort- und Ger
 
 [![In HACS öffnen](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=mongrelX15&repository=Steuertage&category=integration)
 
-Die stabile Version von Steuertage ist im offiziellen Marketplace (ehemals HACS) verfügbar.
+Steuertage ist im Marketplace (ehemals HACS) verfügbar.
 
 1. Öffne den **Marketplace** in Home Assistant und suche nach **Steuertage**.
 2. Lade die Integration herunter und starte Home Assistant neu.
