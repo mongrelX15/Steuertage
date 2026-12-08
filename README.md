@@ -34,6 +34,8 @@ Steuertage verbindet die in Home Assistant bereits vorhandenen Standort- und Ger
 
 ## Installation
 
+[![In HACS öffnen](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=mongrelX15&repository=Steuertage&category=integration)
+
 Die stabile Version von Steuertage ist im offiziellen Marketplace (ehemals HACS) verfügbar.
 
 1. Öffne den **Marketplace** in Home Assistant und suche nach **Steuertage**.
@@ -43,7 +45,7 @@ Die stabile Version von Steuertage ist im offiziellen Marketplace (ehemals HACS)
 
 Falls Steuertage nicht in der Marketplace-Suche erscheint, kannst du alternativ `mongrelX15/Steuertage` über **Benutzerdefinierte Repositories** als Repository vom Typ **Integration** hinzufügen.
 
-Die [aktuelle stabile Version](https://github.com/mongrelX15/Steuertage/releases/latest) findest du auf GitHub. Für eine manuelle Installation kopiere `custom_components/steuertage` nach `<config>/custom_components/steuertage` und starte Home Assistant neu.
+Alle veröffentlichten Versionen und Installationsdateien findest du unter [GitHub Releases](https://github.com/mongrelX15/Steuertage/releases). Für eine manuelle Installation kopiere `custom_components/steuertage` nach `<config>/custom_components/steuertage` und starte Home Assistant neu.
 
 ## Neuigkeiten
 
