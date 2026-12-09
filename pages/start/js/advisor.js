@@ -1,10 +1,11 @@
 (() => {
   const { label: tr } = window.SteuertageSite;
-  const { weekdays, flow, options, normalize, revise, complete, durationLabel, recommendation } = window.SteuertageAdvisorRules;
+  const { durationLimits, formatChecklist, weekdays, flow, options, normalize, revise, complete, durationLabel, recommendation } = window.SteuertageAdvisorRules;
   const key = 'steuertage-advisor-v2';
   const $ = id => document.getElementById(id);
   const box = $('question');
   const feedback = $('feedback');
+  const next = $('next');
   const mascot = new SteuertageMascot($('mascot'));
   const language = () => document.documentElement.lang === 'en' ? 'en' : 'de';
   const pair = text => tr(...text);
@@ -45,9 +46,9 @@
   function showDuration() {
     const row = el('div', '', { class: 'advisor-duration' });
     const output = el('output', '', { for: 'advisor-minutes' });
-    const range = el('input', '', { id: 'advisor-minutes', type: 'range', min: '30', max: '1440', step: '30', 'aria-labelledby': 'advisor-title' });
-    const less = button('−', () => update(answers.duration - 30));
-    const more = button('+', () => update(answers.duration + 30));
+    const range = el('input', '', { id: 'advisor-minutes', type: 'range', min: durationLimits.min, max: durationLimits.max, step: durationLimits.step, 'aria-labelledby': 'advisor-title' });
+    const less = button('−', () => update(answers.duration - durationLimits.step));
+    const more = button('+', () => update(answers.duration + durationLimits.step));
     less.setAttribute('aria-label', tr('30 Minuten weniger', '30 minutes less'));
     more.setAttribute('aria-label', tr('30 Minuten mehr', '30 minutes more'));
     function sync() {
@@ -55,8 +56,8 @@
       range.value = answers.duration;
       range.setAttribute('aria-valuetext', value);
       output.value = value;
-      less.disabled = answers.duration === 30;
-      more.disabled = answers.duration === 1440;
+      less.disabled = answers.duration === durationLimits.min;
+      more.disabled = answers.duration === durationLimits.max;
     }
     function update(value) {
       change('duration', value);
@@ -65,7 +66,7 @@
     range.addEventListener('input', () => update(Number(range.value)));
     row.append(less, range, more);
     sync();
-    box.append(output, row, button(tr('Standardwert wiederherstellen', 'Restore default'), () => update(120)));
+    box.append(output, row, button(tr('Standardwert wiederherstellen', 'Restore default'), () => update(durationLimits.default)));
   }
 
   function showDays() {
@@ -105,7 +106,7 @@
   }
 
   async function copyChecklist(steps, control) {
-    const text = steps.map(step => (checked.has(step.id) ? '[x] ' : '[ ] ') + step.title + '\n    ' + step.hint).join('\n\n');
+    const text = formatChecklist(steps);
     try {
       await navigator.clipboard.writeText(text);
       feedback.textContent = tr('Checkliste kopiert.', 'Checklist copied.');
@@ -131,7 +132,7 @@
 
   function showResult() {
     const steps = recommendation(answers, language());
-    const list = el('ol', '', { class: 'advisor-checklist' });
+    const list = el('ol', '', { class: 'advisor-checklist', role: 'list' });
     const count = el('p', '', { role: 'status' });
     const updateCount = () => {
       const done = steps.filter(s => checked.has(s.id)).length;
@@ -161,9 +162,9 @@
   function updateNavigation(index, total) {
     const finished = index === total;
     $('back').disabled = index === 0;
-    $('next').hidden = finished || !['duration', 'days'].includes(current);
-    $('next').disabled = !finished && !Object.hasOwn(answers, current);
-    $('next').textContent = index === total - 1 ? tr('Anleitung anzeigen', 'Show guide') : tr('Weiter', 'Continue');
+    next.hidden = finished || !['duration', 'days'].includes(current);
+    next.disabled = !finished && !Object.hasOwn(answers, current);
+    next.textContent = index === total - 1 ? tr('Anleitung anzeigen', 'Show guide') : tr('Weiter', 'Continue');
     const progress = $('advisor-progress');
     progress.textContent = finished ? tr('Abgeschlossen', 'Complete')
       : tr('Schritt ' + (index + 1) + ' von ' + total, 'Step ' + (index + 1) + ' of ' + total);
@@ -188,6 +189,7 @@
     else if (current === 'duration') showDuration();
     else if (current === 'days') showDays();
     else showChoices(question);
+    box.append(next);
     mascot.set(question ? 'attentive' : 'happy', question ? 'question' : 'flag');
     if (focus) heading.focus({ preventScroll: true });
   }
@@ -197,7 +199,7 @@
     current = path[path.findIndex(q => q.id === current) + 1]?.id || 'done';
     render(true);
   }
-  $('next').addEventListener('click', event => {
+  next.addEventListener('click', event => {
     if (event.detail && performance.now() < ignorePointerUntil) return;
     ignorePointerUntil = performance.now() + 280;
     advance();

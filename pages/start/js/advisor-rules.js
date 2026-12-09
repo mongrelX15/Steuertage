@@ -60,11 +60,15 @@
     value, name: [de, en], description: [infoDe, infoEn],
     disabled: !devices(a) && ((q.id === 'detection' && value === 'network') || (q.id === 'custom' && value === 'combined')),
   }));
+  const durationLimits = { min: 30, max: 360, step: 30, default: 120 };
+
   function normalize(raw) {
-    const answers = { duration: 120, days: [0, 1, 2, 3, 4] };
+    const answers = { duration: durationLimits.default, days: [0, 1, 2, 3, 4] };
     for (const q of questions) {
       const value = raw?.[q.id];
-      if (q.id === 'duration' && Number.isInteger(value) && value >= 30 && value <= 1440 && value % 30 === 0) answers.duration = value;
+      if (q.id === 'duration' && Number.isInteger(value) && value >= durationLimits.min && value <= 1440 && value % durationLimits.step === 0) {
+        answers.duration = Math.min(value, durationLimits.max);
+      }
       if (q.id === 'days' && Array.isArray(value)) answers.days = [...new Set(value.filter(d => Number.isInteger(d) && d >= 0 && d < 7))].sort();
       if (options(q, { devices: raw?.devices }).some(o => !o.disabled && o.value === value)) answers[q.id] = value;
     }
@@ -134,7 +138,9 @@
       'Some devices, especially MacBooks, remain reachable in standby. Put your device to sleep after work and check whether Steuertage still shows it as reachable. If so, network detection may still record time. Use a custom work status alone or in combination if needed.');
     return steps;
   }
-  const api = { weekdays, questions, flow, options, normalize, revise, method, complete, durationLabel, recommendation };
+  const formatChecklist = steps => steps.map(({ title, hint }, index) => (index + 1) + '. ' + title + '\n   ' + hint).join('\n\n');
+
+  const api = { durationLimits, formatChecklist, weekdays, questions, flow, options, normalize, revise, method, complete, durationLabel, recommendation };
   if (typeof module !== 'undefined') module.exports = api;
   else root.SteuertageAdvisorRules = api;
 })(globalThis);

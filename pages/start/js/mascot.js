@@ -64,7 +64,7 @@
           <g data-face fill="none" stroke="#19181a" stroke-linecap="round" stroke-linejoin="round"><path/><path/><path/></g>
           <g data-status transform="translate(198 200)" fill="none" stroke="#ffb400" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"></g>
         </g>
-        <g class="mascot-zzz"><text x="116" y="123" style="--delay:0s">Z</text><text x="122" y="123" style="--delay:1.3s">Z</text><text x="128" y="123" style="--delay:2.6s">Z</text></g>
+        <g class="mascot-zzz"><text x="151" y="72" style="--delay:0s;font-size:16px">Z</text><text x="176" y="67" style="--delay:1.6s;font-size:21px">Z</text><text x="196" y="61" style="--delay:3.2s;font-size:26px">Z</text></g>
       </svg>`;
       this.gazeX = 0;
       this.gazeY = 0;

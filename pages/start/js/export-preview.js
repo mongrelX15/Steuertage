@@ -3,8 +3,9 @@
   const pin = section.querySelector('.export-pin');
   const formatButtons = [...section.querySelectorAll('[data-format]')];
   const preview = document.querySelector('#sheet-preview');
-  let report = preview.innerHTML;
-  const { label, language } = window.SteuertageSite;
+  const report = preview.querySelector('table');
+  const sample = preview.querySelector('pre');
+  const { label } = window.SteuertageSite;
   const samples = {
     CSV: ['Kategorie;Tage\nHomeoffice;134\nArbeitsstätte;82', 'Category;Days\nHome office;134\nOn-site;82'],
     TXT: ['Jahresauswertung 2026\nHomeoffice     134\nArbeitsstätte   82', 'Annual report 2026\nHome office     134\nOn-site          82'],
@@ -20,11 +21,11 @@
   const clamp = value => Math.min(1, Math.max(0, value));
   const span = (value, from, to) => clamp((value - from) / (to - from));
   const ease = value => value * value * (3 - 2 * value);
-  let manual = false;
+  let manualAt = null;
   function paint() {
     const travel = section.offsetHeight - pin.offsetHeight;
     const scrolled = pin.getBoundingClientRect().top - section.getBoundingClientRect().top;
-    const progress = motion.matches || compact.matches || manual || travel <= 0 ? 1 : clamp(scrolled / travel);
+    const progress = motion.matches || compact.matches || activeFormat !== 'PDF' || manualAt === window.scrollY || travel <= 0 ? 1 : clamp(scrolled / travel);
     const flight = ease(span(progress, .46, .83));
     const click = Math.max(0, 1 - Math.abs(progress - .39) / .025);
     const values = {
@@ -50,44 +51,43 @@
     activeFormat = format;
     document.querySelector('#export-type').textContent = format;
     for (const button of formatButtons) button.setAttribute('aria-pressed',String(button.dataset.format === format));
-    if(samples[format]) {
-      const sample = document.createElement('pre');
-      sample.textContent = label(...samples[format]);
-      preview.replaceChildren(sample);
-    } else {
-      preview.innerHTML = report;
-    }
+    report.hidden = format !== 'PDF';
+    sample.hidden = !report.hidden;
+    if (report.hidden) sample.textContent = label(...samples[format]);
     paint();
   }
+
   function select(format) {
-    manual = true;
+    const controls = formatButtons[0].parentElement;
+    const top = controls.getBoundingClientRect().top;
+    section.classList.toggle('export-short', format !== 'PDF');
+    manualAt = format === 'PDF' ? window.scrollY : null;
     showFormat(format);
+    // Keep the controls in place when the PDF's scroll distance is removed.
+    const shift = controls.getBoundingClientRect().top - top;
+    if (format !== 'PDF' && Math.abs(shift) > 1) window.scrollBy({ top: shift, behavior: 'instant' });
   }
-  document.addEventListener('steuertage-language', () => {
-    const template = document.createElement('template');
-    template.innerHTML = report;
-    const german = ['Arbeitstage', 'Homeoffice', '134 Tage', 'Arbeitsstätte', '82 Tage'];
-    template.content.querySelectorAll('[data-en]').forEach((node, i) => {
-      node.textContent = label(german[i], node.dataset.en);
-    });
-    report = template.innerHTML;
-    showFormat(activeFormat);
-  });
-  for(const button of formatButtons) button.addEventListener('click',() => select(button.dataset.format));
+
+  document.addEventListener('steuertage-language', () => showFormat(activeFormat));
+  for (const button of formatButtons) button.addEventListener('click', () => select(button.dataset.format));
   section.querySelector('.export-pdf').addEventListener('click',() => select('PDF'));
   let frame;
   function schedule() {
     if (frame) return;
     frame = requestAnimationFrame(() => { frame = 0; paint(); });
   }
+  function onScroll() {
+    if (manualAt !== window.scrollY) manualAt = null;
+    schedule();
+  }
   let observing = false;
   new IntersectionObserver(([entry]) => {
     if (entry.isIntersecting === observing) return;
     observing = entry.isIntersecting;
-    if (observing) addEventListener('scroll', schedule, { passive:true });
+    if (observing) addEventListener('scroll', onScroll, { passive: true });
     else {
-      removeEventListener('scroll', schedule);
-      manual = false;
+      removeEventListener('scroll', onScroll);
+      manualAt = null;
     }
     schedule();
   }).observe(section);

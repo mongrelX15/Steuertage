@@ -11,6 +11,11 @@
     try { localStorage.setItem('steuertage-' + key, value); } catch { /* Optional preference. */ }
   };
   const copy = [...document.querySelectorAll('[data-en]')].map(node => [node, node.textContent]);
+  const ariaLabels = [...document.querySelectorAll('[data-en-label]')].map(node => [node, node.getAttribute('aria-label')]);
+  const top = document.querySelector('.top');
+  new ResizeObserver(() => {
+    document.documentElement.style.setProperty('--header-height', top.offsetHeight + 'px');
+  }).observe(top);
   let lang = url.searchParams.get('lang') || preference('language') || 'de';
   const theme = preference('theme');
   if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
@@ -25,6 +30,7 @@
   function translate() {
     document.documentElement.lang = lang;
     for (const [node, german] of copy) node.textContent = label(german, node.dataset.en);
+    for (const [node, german] of ariaLabels) node.setAttribute('aria-label', label(german, node.dataset.enLabel));
     languageButton.textContent = label('EN', 'DE');
     languageButton.lang = label('en', 'de');
     languageButton.setAttribute('aria-label', label('English', 'Deutsch'));
@@ -69,7 +75,7 @@
         }
       }
     }, { threshold: .12 });
-    for (const node of document.querySelectorAll('main section.wrap > h2, figure')) reveal.observe(node);
+    for (const node of document.querySelectorAll('main section.wrap > h2, figure, .timeline .card')) reveal.observe(node);
   }
   const stage = document.querySelector('.hero-stage');
   if (stage) {

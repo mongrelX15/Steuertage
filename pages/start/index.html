@@ -11,18 +11,20 @@
   <script defer src="js/site.js"></script>
 <script defer src="js/mascot.js"></script>
 <script defer src="js/home.js"></script>
+<script defer src="js/detection-preview.js"></script>
 <script defer src="js/export-preview.js"></script>
 </head>
 <body>
   <a href="#main" class="skip" data-en="Skip to content">Zum Inhalt</a>
   <header class="top">
 <nav class="wrap nav" aria-label="Steuertage">
-    <a class="brand" href="index.html"><img src="assets/logo.png" width="36" height="36" alt="">Steuertage</a>
+    <a class="brand" href="index.html"><img src="assets/logo.png" width="36" height="36" alt=""><span class="wordmark">Steuer<span>tage</span></span></a>
     <div class="navlinks">
-<a href="installation.html" data-en="Install">Installation</a>
+<a href="index.html" aria-current="page" data-en="Home">Startseite</a>
 <a href="setup.html" data-en="Setup advisor">Einrichtungsberater</a>
+<a href="roadmap.html" data-en="Roadmap">Roadmap</a>
 <a href="documentation.html" data-en="Documentation">Dokumentation</a>
-<a href="index.html#roadmap" data-en="Roadmap">Roadmap</a></div>
+<a href="impressum.html" data-en="Legal notice">Impressum</a></div>
     <div class="controls"><button id="theme" type="button" aria-label="Farbschema" title="Farbschema"><span class="theme-glyph" aria-hidden="true"></span></button><button id="language" type="button" lang="en">EN</button></div>
   </nav></header>
   <main id="main">
@@ -34,41 +36,88 @@
 <p  data-en="Record days at work and at home directly in Home Assistant. Review your calendar and export days for your tax records.">Erfasse Arbeitsstätte und Homeoffice direkt in Home Assistant. Prüfe deine Tage im Kalender und exportiere sie für deine Steuerunterlagen.</p>
 <div class="actions">
 <a href="setup.html" class="button primary" data-en="Set up with Berta">Mit Berta einrichten</a>
-<a href="installation.html" class="button" data-en="View installation">Installation ansehen</a></div></div>
+<a href="#get-started" class="button" data-en="View installation">Installation ansehen</a></div></div>
 <div class="hero-stage">
 <button class="mascot-button" id="mascot" type="button" aria-label="Berta begrüßen"></button>
 <div class="speech"><span id="greeting" aria-hidden="true">Hallo, ich bin Berta!</span><span id="greeting-accessible" class="sr-only"></span></div>
 </div></div>
 </section>
-<section class="wrap " id="features">
-<h2  data-en="Detection, calendar and export">Automatik, Kalender und Export</h2>
-<div class="cards">
-<article class="card">
-<h3  data-en="Automatic tracking">Automatisch erfassen</h3>
-<p  data-en="Detect workdays using workplace zones and suitable home office signals.">Erkenne Arbeitstage anhand deiner Arbeitszonen und passender Homeoffice-Signale.</p>
-</article>
-<article class="card">
-<h3  data-en="Edit days in the calendar">Tage im Kalender bearbeiten</h3>
-<p  data-en="Review detected days and correct them individually or in bulk. You can also log every day manually.">Prüfe erkannte Tage und korrigiere sie einzeln oder gesammelt. Du kannst Tage auch vollständig manuell erfassen.</p>
-</article>
-<article class="card">
-<h3  data-en="Review and export">Auswerten und exportieren</h3>
-<p  data-en="Check monthly and yearly totals and export your workdays as PDF, CSV, TXT or HTML.">Sieh Monats- und Jahreswerte ein und exportiere deine Arbeitstage als PDF, CSV, TXT oder HTML.</p>
-</article></div>
-</section>
 <div class="band">
-<section class="wrap " id="screenshots">
-<h2  data-en="See Steuertage in action">So sieht Steuertage aus</h2>
-<div class="screens">
-<figure>
-<a href="assets/dashboard.webp" aria-labelledby="dashboard-caption"><img src="assets/dashboard.webp" width="1400" height="979" loading="lazy" alt=""></a>
-<figcaption id="dashboard-caption" data-en="Calendar with monthly totals in light mode">Kalender mit Monatsübersicht im hellen Design</figcaption>
-</figure>
-<figure>
-<a href="assets/manual.webp" aria-labelledby="manual-caption"><img src="assets/manual.webp" width="1400" height="978" loading="lazy" alt=""></a>
-<figcaption id="manual-caption" data-en="Manual day selection in dark mode">Manuelle Tagesauswahl im dunklen Design</figcaption>
-</figure></div>
-</section></div>
+<section class="wrap product-calendar" id="calendar">
+  <p class="eyebrow" data-en="Calendar">Kalender</p>
+  <h2 data-en="See where you worked at a glance.">Auf einen Blick sehen, wo du gearbeitet hast.</h2>
+  <p data-en="Check your recorded workdays. Add or correct individual days or select several days at once.">Prüfe deine erfassten Arbeitstage. Ergänze oder korrigiere einzelne Tage oder bearbeite mehrere auf einmal.</p>
+  <figure class="product-shot">
+    <a href="assets/Kalender.PNG" aria-labelledby="calendar-caption"><img src="assets/Kalender.PNG" width="1536" height="1024" loading="lazy" decoding="async" alt=""></a>
+    <figcaption id="calendar-caption" data-en="Calendar with a monthly summary · Styled product image from the README">Kalender mit Monatsübersicht · Gestaltete Produktansicht aus der README</figcaption>
+  </figure>
+  <div class="day-legend">
+    <span class="day-tag day-office" data-en="On-site">Arbeitsstätte</span>
+    <span class="day-tag day-home" data-en="Home office">Homeoffice</span>
+  </div>
+  <p><a href="#detection" data-en="See how a workday is detected">So erkennt Steuertage einen Arbeitstag</a></p>
+</section>
+</div>
+
+<section class="wrap product-intro" id="detection">
+  <p class="eyebrow" data-en="Detection &amp; tracking">Erkennen und erfassen</p>
+  <h2 data-en="From a network response to a calendar entry.">Von der Netzwerkantwort zum Kalendereintrag.</h2>
+  <p data-en="This simulated workday uses active network checks. The person is in their home zone on a regular working day and the example minimum is two hours. The demo runs in your browser and sends no network probes.">Dieses Beispiel zeigt einen regulären Arbeitstag mit aktiver Netzwerkprüfung. Die Person ist in ihrer Home-Zone, als Mindestdauer sind zwei Stunden eingestellt. Die Simulation läuft im Browser und sendet keine Netzwerkprüfungen.</p>
+</section>
+<section class="detection-story" aria-label="Simulation der Homeoffice-Erkennung" data-en-label="Home office detection simulation">
+  <div class="wrap detection-pin">
+    <div class="card detection-demo">
+      <div class="detection-network">
+        <strong>Steuertage</strong><span class="detection-wire" aria-hidden="true"><i></i></span>
+        <strong data-en="Work computer">Arbeitsrechner</strong>
+      </div>
+      <ol class="detection-steps" aria-label="Ablauf der Simulation" data-en-label="Simulation steps">
+        <li data-en="Check the computer’s reachability.">Erreichbarkeit des Arbeitsrechners prüfen.</li>
+        <li data-en="Send a ping to the work computer.">Ping an den Arbeitsrechner senden.</li>
+        <li data-en="The computer responds. Time starts counting.">Der Rechner antwortet. Die Zeiterfassung startet.</li>
+        <li data-en="The computer has been reachable for one hour.">Der Rechner ist seit einer Stunde erreichbar.</li>
+        <li data-en="The two-hour threshold has been reached.">Die Mindestdauer von zwei Stunden ist erreicht.</li>
+        <li data-en="The home office day appears in the calendar and counts towards the totals.">Der Homeoffice-Tag erscheint im Kalender und zählt in der Auswertung mit.</li>
+      </ol>
+      <div class="detection-time">
+        <label for="detection-elapsed" data-en="Reachable time">Erreichbarkeitsdauer</label>
+        <progress id="detection-elapsed" value="0" max="120" hidden></progress>
+        <strong id="detection-time" aria-hidden="true">0 / 2 h</strong>
+      </div>
+      <div class="detection-result">
+        <strong class="detection-date" aria-hidden="true">14</strong>
+        <span data-en="Example calendar · 14 October">Beispielkalender · 14. Oktober</span>
+        <strong class="day-tag day-home" data-en="Home office">Homeoffice</strong>
+        <small data-en="+1 for October and the year">+1 für Oktober und das Jahr</small>
+      </div>
+      <div class="detection-controls" hidden>
+        <button id="detection-back" type="button" data-en="Previous step">Vorheriger Schritt</button>
+        <button id="detection-next" type="button" data-en="Next step">Nächster Schritt</button>
+        <span id="detection-announcement" role="status" class="sr-only"></span>
+      </div>
+    </div>
+    <aside class="card office-example">
+      <span class="day-tag day-office" data-en="On-site">Arbeitsstätte</span>
+      <h3 data-en="At the office, your zone tracks attendance.">Im Büro zählt die Anwesenheit in deiner Zone.</h3>
+      <p data-en="Home Assistant reports when a person is in a configured workplace zone. Once the attendance threshold is met on a regular working day, Steuertage can record an on-site day.">Home Assistant meldet, wenn eine Person in einer eingerichteten Arbeitsstätten-Zone ist. Erreicht ihre Anwesenheit an einem regulären Arbeitstag die Mindestdauer, kann Steuertage einen Bürotag erfassen.</p>
+    </aside>
+  </div>
+</section>
+
+<div class="band">
+<section class="wrap product-statistics" id="statistics">
+  <div>
+    <p class="eyebrow" data-en="Statistics">Auswerten</p>
+    <h2 data-en="From one workday to the whole year.">Vom einzelnen Arbeitstag zum ganzen Jahr.</h2>
+    <p data-en="The monthly view shows where you worked this month. The annual view adds up your recorded workdays and gives you the figures for your export.">In der Monatsansicht siehst du, wo du im jeweiligen Monat gearbeitet hast. Die Jahresansicht summiert deine erfassten Arbeitstage und liefert die Zahlen für den Export.</p>
+    <div class="actions"><a href="#export" class="button" data-en="Explore export formats">Exportformate ansehen</a></div>
+  </div>
+  <figure class="product-shot">
+    <a href="assets/Daten.PNG" aria-labelledby="statistics-caption"><img src="assets/Daten.PNG" width="1536" height="1024" loading="lazy" decoding="async" alt=""></a>
+    <figcaption id="statistics-caption" data-en="Data &amp; export · Styled product image from the README">Daten &amp; Export · Gestaltete Produktansicht aus der README</figcaption>
+  </figure>
+</section>
+</div>
 <section id="export" class="export-story">
   <div class="export-pin">
     <div class="export-intro">
@@ -76,30 +125,36 @@
       <p data-en="From a recorded workday to your annual report. Choose the format you need for your records.">Vom erfassten Arbeitstag zur Jahresauswertung. Wähle das passende Format für deine Unterlagen.</p>
     </div>
     <div class="export-stage">
-      <article class="export-statistics" aria-label="Jahresstatistik mit Beispieldaten">
+      <article class="export-statistics" aria-label="Jahresstatistik mit Beispieldaten" data-en-label="Annual statistics with sample data">
         <header><span data-en="Annual report">Jahresauswertung</span><strong>2026</strong></header>
         <div class="export-total"><strong>216</strong><span data-en="Workdays">Arbeitstage</span></div>
-        <div class="export-metric"><span>Homeoffice</span><b>134</b><i style="--width:62%;--color:#48c9a0"></i></div>
+        <div class="export-metric"><span data-en="Home office">Homeoffice</span><b>134</b><i style="--width:62%;--color:#48c9a0"></i></div>
         <div class="export-metric"><span data-en="On-site">Arbeitsstätte</span><b>82</b><i style="--width:38%;--color:#6eaff4"></i></div>
         <div class="export-action"><button type="button" class="export-pdf" data-en="Preview PDF">PDF ansehen</button><span class="export-pointer" aria-hidden="true">➤</span></div>
       </article>
       <div class="export-flow" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
       <div class="export-output">
-        <article class="export-sheet" aria-label="Vorschau der Beispieldatei">
+        <article class="export-sheet" aria-label="Vorschau der Beispieldatei" data-en-label="Sample file preview">
           <div class="sheet-title"><img src="assets/logo.png" alt="" width="31" height="31"><strong>Steuertage</strong><b id="export-type">PDF</b></div>
           <small data-en="ANNUAL REPORT">JAHRESAUSWERTUNG</small>
           <strong class="sheet-year">2026</strong>
           <div class="sheet-preview" id="sheet-preview">
-            <div><span data-en="Workdays">Arbeitstage</span><b>216</b></div>
-            <div><span>Homeoffice</span><b data-en="134 days">134 Tage</b></div>
-            <div><span data-en="On-site">Arbeitsstätte</span><b data-en="82 days">82 Tage</b></div>
+            <table>
+              <thead><tr><th scope="col" data-en="Category">Kategorie</th><th scope="col" data-en="Days">Tage</th></tr></thead>
+              <tbody>
+                <tr><th scope="row" data-en="Workdays">Arbeitstage</th><td>216</td></tr>
+                <tr><th scope="row" data-en="Home office">Homeoffice</th><td>134</td></tr>
+                <tr><th scope="row" data-en="On-site">Arbeitsstätte</th><td>82</td></tr>
+              </tbody>
+            </table>
+            <pre hidden></pre>
           </div>
           <small data-en="Sample data · Gustav">Beispieldaten · Gustav</small>
         </article>
         <div class="export-berta" aria-hidden="true"><span class="export-mascot"></span><span data-en="Your export is ready!">Dein Export ist bereit!</span></div>
       </div>
     </div>
-    <div class="export-formats" role="group" aria-label="Formatvorschau">
+    <div class="export-formats" role="group" aria-label="Formatvorschau" data-en-label="Format preview">
       <button type="button" data-format="PDF" aria-pressed="true">PDF</button>
       <button type="button" data-format="CSV" aria-pressed="false">CSV</button>
       <button type="button" data-format="TXT" aria-pressed="false">TXT</button>
@@ -116,57 +171,11 @@
 <div class="band">
 <section class="wrap callout" id="get-started">
 <h2  data-en="Set up Steuertage">Steuertage einrichten</h2>
-<p  data-en="Install Steuertage from the Marketplace or ask Berta which settings suit your routine.">Installiere Steuertage aus dem Marketplace oder finde mit Berta heraus, welche Einstellungen zu deinem Alltag passen.</p>
+<p data-en="Open the Home Assistant Marketplace (HACS), search for Steuertage and download it. Restart Home Assistant, then open Settings → Devices &amp; services → Add integration and select Steuertage.">Öffne den Home Assistant Marketplace (HACS), suche nach Steuertage und lade es herunter. Starte Home Assistant neu. Öffne anschließend Einstellungen → Geräte &amp; Dienste → Integration hinzufügen und wähle Steuertage.</p>
 <div class="actions">
 <a href="setup.html" class="button primary" data-en="Set up with Berta">Mit Berta einrichten</a>
-<a href="installation.html" class="button" data-en="View installation">Installation ansehen</a></div>
+<a href="documentation.html#installation" class="button" data-en="Installation details">Details zur Installation</a></div>
 </section></div>
-<section class="wrap " id="roadmap">
-<h2  data-en="Roadmap">Roadmap</h2>
-<p  data-en="Planned features and target versions may change.">Geplante Funktionen und Versionsziele können sich ändern.</p>
-<ol class="timeline">
-<li><span class="version" aria-hidden="false">1.0</span>
-<article class="card"><span class="status" data-en="Released">Veröffentlicht</span>
-<h3  data-en="Calendar and export">Kalender und Export</h3>
-<p  data-en="Record, review and export workdays.">Arbeitstage erfassen, prüfen und für die Steuer exportieren.</p>
-</article></li>
-<li><span class="version" aria-hidden="false">1.1</span>
-<article class="card"><span class="status" data-en="Released">Veröffentlicht</span>
-<h3  data-en="Workplaces and home office">Arbeitsstätten und Homeoffice</h3>
-<p  data-en="Multiple workplaces per person and more flexible home office detection.">Mehrere Arbeitsstätten pro Person und flexiblere Homeoffice-Erkennung.</p>
-</article></li>
-<li><span class="version" aria-hidden="false">1.2</span>
-<article class="card"><span class="status" data-en="Planned">Geplant</span>
-<h3  data-en="Diagnostics and support">Diagnose und Support</h3>
-<p  data-en="Optional diagnostics to help troubleshoot issues.">Freiwillige Diagnoseberichte sollen bei der Fehlersuche helfen.</p>
-</article></li>
-<li><span class="version" aria-hidden="false">2.0</span>
-<article class="card"><span class="status" data-en="Planned">Geplant</span>
-<h3  data-en="Intelligent detection">Intelligente Erkennung</h3>
-<p  data-en="Combine signals for different work routines.">Mehrere Signale für unterschiedliche Arbeitsmodelle zusammenführen.</p>
-</article></li>
-<li><span class="version" aria-hidden="false">2.1</span>
-<article class="card"><span class="status" data-en="Planned">Geplant</span>
-<h3  data-en="Child sick days and modular navigation">Kinderkrankentage und modulare Navigation</h3>
-<p  data-en="Track child sick days and make additional sections easier to find.">Kinderkrankentage erfassen und zusätzliche Bereiche einfacher finden.</p>
-</article></li>
-<li><span class="version" aria-hidden="false">2.2</span>
-<article class="card"><span class="status" data-en="Future consideration">Perspektivisch</span>
-<h3  data-en="More wage replacement benefits">Weitere Lohnersatzleistungen</h3>
-<p  data-en="Cover more relevant types of absence.">Weitere passende Abwesenheiten in der Übersicht erfassen.</p>
-</article></li>
-<li><span class="version" aria-hidden="false">2.3</span>
-<article class="card"><span class="status" data-en="Future consideration">Perspektivisch</span>
-<h3  data-en="Travel costs and distances">Fahrtkosten und Entfernungen</h3>
-<p  data-en="Include commutes and distances.">Arbeitswege und Entfernungen ergänzen.</p>
-</article></li>
-<li><span class="version" aria-hidden="true"></span>
-<article class="card"><span class="status" data-en="Long term">Langfristig</span>
-<h3  data-en="Modular tax year overview">Modulare Steuerjahresübersicht</h3>
-<p  data-en="Bring relevant information for a tax year together.">Relevante Angaben für ein Steuerjahr an einem Ort bündeln.</p>
-</article></li>
-</ol>
-</section>
 <section class="wrap " id="faq">
 <h2  data-en="Frequently asked questions">Häufige Fragen</h2>
 <details>
@@ -187,7 +196,7 @@
 </section>
   </main>
   <footer class="wrap footer">
-<a class="brand" href="index.html"><img src="assets/logo.png" width="28" height="28" alt="">Steuertage</a>
+<a class="brand" href="index.html"><img src="assets/logo.png" width="28" height="28" alt=""><span class="wordmark">Steuer<span>tage</span></span></a>
 <div>
 <a href="https://github.com/mongrelX15/Steuertage" class="" data-en="GitHub">GitHub</a>
 <a href="https://github.com/mongrelX15/Steuertage/issues" class="" data-en="Help &amp; feedback">Hilfe &amp; Feedback</a>
