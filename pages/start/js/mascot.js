@@ -9,12 +9,15 @@
     approve: [[101,125,108,115,115,125],[139,125,146,115,153,125],[109,146,127,174,145,146]],
     surprise: [[108,111,108,119,108,127],[146,111,146,119,146,127],[121,150,127,172,133,150]],
     wink: [[101,125,108,116,115,125],[146,118,146,124,146,130],[109,146,127,172,145,146]],
+    content: [[101,124,108,124,115,124],[139,124,146,124,153,124],[112,148,127,167,142,148]],
+    curious: [[107,112,107,121,107,130],[148,120,148,125,148,130],[118,149,130,165,141,148]],
+    pondering: [[105,117,105,124,105,130],[141,119,141,125,141,130],[113,154,123,149,133,153]],
     happy: [[99,123,108,108,117,123],[137,123,146,108,155,123],[105,144,127,177,149,144]],
     sad: [[108,121,108,127,108,133],[146,121,146,127,146,133],[115,158,127,141,139,158]],
     tired: [[101,124,108,130,115,124],[139,124,146,130,153,124],[121,151,127,159,133,151]],
     sleep: [[101,125,108,125,115,125],[139,125,146,125,153,125],[121,152,127,165,133,152]],
   };
-  const slim = new Set(['blink', 'approve', 'happy', 'tired', 'sleep']);
+  const slim = new Set(['blink', 'approve', 'content', 'happy', 'tired', 'sleep']);
   const icons = {
     check: '<path d="M-23 1l14 15 33-32" stroke-width="15"/>',
     question: '<path d="M-12 -8a12 12 0 1 1 18 10q-6 3-6 8M0 19v1"/>',
@@ -26,16 +29,21 @@
   for (const number of [1, 2, 3]) {
     icons['count' + number] = '<text y="13" text-anchor="middle" fill="#ffc400" stroke="none" font-size="35" font-weight="800">' + number + '</text>';
   }
+  const pointOnCurve = (start, control, end) => (start + 2 * control + end) / 4;
   const mix = (a, b, t) => a + (b - a) * t;
   const smooth = t => t * t * (3 - 2 * t);
   const clamp = t => Math.max(0, Math.min(1, t));
 
+  const expressions = ['smile', 'happy', 'curious', 'surprise', 'wink', 'content', 'pondering'];
+  const randomDelay = (min, max) => mix(min, max, Math.random());
+
   class SteuertageMascot {
-    constructor(host, { onSleep = () => {}, onWake = () => {}, playful = false } = {}) {
+    constructor(host, { onSleep = () => {}, onWake = () => {}, playful = false, passive = false } = {}) {
       this.host = host;
       this.onSleep = onSleep;
       this.onWake = onWake;
       this.playful = playful;
+      this.passive = passive;
       this.motion = window.SteuertageSite.motion;
       this.visible = false;
       this.sleeping = false;
@@ -52,12 +60,15 @@
             <rect x="7" y="106" width="240" height="137" rx="33"/>
             <path d="M58 142H42Q3 142 3 107V96Q3 58 45 58h164q43 0 43 38v11q0 34-40 35h-18"/>
           </g>
-          <circle cx="127" cy="137" r="58" fill="#ffc400"/>
+          <circle class="mascot-disc" cx="127" cy="137" r="58" fill="#ffc400"/>
           <g data-face fill="none" stroke="#19181a" stroke-linecap="round" stroke-linejoin="round"><path/><path/><path/></g>
           <g data-status transform="translate(198 200)" fill="none" stroke="#ffb400" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"></g>
         </g>
         <g class="mascot-zzz"><text x="116" y="123" style="--delay:0s">Z</text><text x="122" y="123" style="--delay:1.3s">Z</text><text x="128" y="123" style="--delay:2.6s">Z</text></g>
       </svg>`;
+      this.gazeX = 0;
+      this.gazeY = 0;
+      this.disc = host.querySelector('.mascot-disc');
       this.face = host.querySelector('[data-face]');
       this.paths = [...this.face.children];
       this.status = host.querySelector('[data-status]');
@@ -74,20 +85,21 @@
       }
       document.addEventListener('visibilitychange', () => this.updateVisibility());
       this.motion.addEventListener('change', () => this.updateVisibility());
+      if (this.passive) return;
       for (const event of ['pointermove', 'scroll', 'pointerdown', 'keydown', 'touchstart', 'click']) {
         window.addEventListener(event, () => this.activity(), { passive: true });
       }
-      host.addEventListener('pointermove', event => {
-        if (event.pointerType === 'touch' || this.paused || this.transition || this.sleeping || this.target === 'clock') return;
+      window.addEventListener('pointermove', event => {
+        if (event.pointerType === 'touch' || this.paused || this.spinning || this.sleeping || this.target === 'clock') return;
         const bounds = host.getBoundingClientRect();
-        this.look = [mix(-4, 4, clamp((event.clientX - bounds.left) / bounds.width)),
-          mix(-3, 3, clamp((event.clientY - bounds.top) / bounds.height))];
-        this.draw();
+        const centerX = bounds.left + bounds.width / 2;
+        const centerY = bounds.top + bounds.height / 2;
+        const x = (event.clientX - centerX) / Math.max(centerX, innerWidth - centerX, 1);
+        const y = (event.clientY - centerY) / Math.max(centerY, innerHeight - centerY, 1);
+        this.setGaze(clamp((x + 1) / 2) * 2 - 1, clamp((y + 1) / 2) * 2 - 1);
       });
-      host.addEventListener('pointerleave', () => {
-        if (!this.look) return;
-        this.look = null;
-        this.draw();
+      document.documentElement.addEventListener('pointerleave', () => {
+        this.setGaze();
       });
     }
 
@@ -98,6 +110,12 @@
       this.host.dispatchEvent(new CustomEvent('berta-visibility', { detail: !this.paused }));
       clearTimeout(this.idleTimer);
       if (this.paused) {
+        this.idlePausedAt ??= performance.now();
+        if (this.motion.matches && (this.autoLogo || this.expressionEnd)) {
+          this.resetIdleEffects();
+          this.render(...this.desired);
+        }
+        this.setGaze();
         if (this.transition) {
           if (this.motion.matches) this.finish();
           else {
@@ -108,6 +126,13 @@
         this.status.querySelectorAll('[data-icon]').forEach(icon => icon.getAnimations().forEach(animation => animation.finish()));
         if (this.motion.matches && this.sleeping) this.activity();
       } else {
+        if (this.idlePausedAt != null) {
+          const elapsed = performance.now() - this.idlePausedAt;
+          for (const deadline of ['nextBlink', 'nextExpression', 'nextLogo', 'expressionEnd', 'logoEnd']) {
+            if (this[deadline]) this[deadline] += elapsed;
+          }
+          this.idlePausedAt = null;
+        }
         if (this.transition && this.suspendedAt != null) {
           this.startedAt += performance.now() - this.suspendedAt;
           this.suspendedAt = null;
@@ -125,6 +150,7 @@
         return;
       }
       this.sleeping = false;
+      this.resetIdleEffects();
       this.host.classList.remove('is-sleeping');
       this.resetSleep = setTimeout(() => this.host.classList.remove('has-sleep-effects'), 340);
       this.render(...this.desired);
@@ -132,21 +158,31 @@
       this.scheduleIdle();
     }
 
+    resetIdleEffects() {
+      const now = performance.now();
+      this.autoLogo = this.logoEnd = this.expressionEnd = null;
+      this.nextLogo = this.playful ? now + randomDelay(20000, 45000) : Infinity;
+      this.nextExpression = this.playful ? now + randomDelay(5500, 9500) : Infinity;
+      this.nextBlink = now + 5100;
+    }
+
     scheduleIdle() {
       clearTimeout(this.idleTimer);
-      if (this.paused || this.sleeping) return;
-      const now = performance.now();
+      if (this.passive || this.paused || this.sleeping || this.desired[0] === 'clock') return;
       const sleepAt = this.lastActivity + 20000;
-      const blinkAt = this.nextBlink || now + 5100;
-      const tiredAt = this.playful && this.target !== 'tired' ? this.lastActivity + 16500 : Infinity;
-      this.nextBlink = blinkAt;
-      this.idleTimer = setTimeout(() => this.idle(), Math.max(30, Math.min(sleepAt, blinkAt, tiredAt) - now));
+      const tiredAt = !this.autoLogo && this.target !== 'tired' ? this.lastActivity + 16500 : Infinity;
+      const nextEffect = this.autoLogo ? (this.logoEnd || Infinity)
+        : this.transition || this.target === 'tired' ? Infinity
+        : this.expressionEnd || Math.min(this.nextBlink, this.nextExpression, this.nextLogo);
+      this.idleTimer = setTimeout(() => this.idle(), Math.max(30, Math.min(sleepAt, tiredAt, nextEffect) - performance.now()));
     }
 
     idle() {
-      if (this.paused || this.sleeping) return;
+      if (this.paused || this.sleeping || this.desired[0] === 'clock') return;
       const now = performance.now();
-      if (now - this.lastActivity >= 19980 && this.desired[0] !== 'clock') {
+      const elapsed = now - this.lastActivity;
+      if (elapsed >= 20000) {
+        this.resetIdleEffects();
         this.sleeping = true;
         clearTimeout(this.resetSleep);
         this.host.classList.add('is-sleeping', 'has-sleep-effects');
@@ -154,40 +190,131 @@
         this.onSleep();
         return;
       }
-      if (this.playful && now - this.lastActivity >= 16480 && this.target !== 'clock') {
-        this.render('tired', this.desired[1]);
+      if (this.autoLogo) {
+        if (this.logoEnd && now >= this.logoEnd) {
+          this.logoEnd = null;
+          this.autoLogo = 'returning';
+          this.render(...this.desired);
+        }
+      } else if (elapsed >= 16500) {
+        if (this.target !== 'tired') {
+          this.expressionEnd = null;
+          this.render('tired', this.desired[1]);
+        }
+      } else if (!this.transition) {
+        if (this.expressionEnd && now >= this.expressionEnd) {
+          this.expressionEnd = null;
+          this.render(...this.desired);
+        } else if (!this.expressionEnd && now >= this.nextLogo) {
+          this.autoLogo = 'entering';
+          this.render('clock', this.desired[1]);
+        } else if (!this.expressionEnd && now >= this.nextExpression) {
+          const choices = expressions.filter(mood => mood !== this.lastExpression);
+          const mood = choices[Math.floor(Math.random() * choices.length)];
+          this.lastExpression = mood;
+          this.nextExpression = now + randomDelay(6500, 12000);
+          this.expressionEnd = now + (mood === 'wink' || mood === 'content' ? 850 : 1500);
+          this.render(mood, this.desired[1]);
+        } else if (!this.expressionEnd && now >= this.nextBlink) {
+          this.nextBlink = now + randomDelay(5100, 7500);
+          this.expressionEnd = now + 255;
+          this.render('blink', this.desired[1]);
+        }
       }
-      if (now >= this.nextBlink - 20) {
-        this.nextBlink = now + (this.playful ? 6200 : 8100);
-        if (!this.transition && ['smile', 'attentive', 'happy'].includes(this.target)) this.react('blink', 255);
-      }
-      if (this.desired[0] !== 'clock') this.scheduleIdle();
+      this.scheduleIdle();
     }
 
-    react(mood, duration = 760) {
-      if (this.sleeping || this.motion.matches) return;
-      clearTimeout(this.reaction);
+    react(mood) {
+      if (this.paused || this.sleeping || this.spinning || this.autoLogo) return;
+      this.expressionEnd = performance.now() + 850;
       this.render(mood, this.desired[1]);
-      this.reaction = setTimeout(() => {
-        if (!this.sleeping) this.render(...this.desired);
-      }, duration);
+      this.scheduleIdle();
     }
 
     set(mood, status) {
-      clearTimeout(this.reaction);
       this.desired = [mood, status];
+      this.resetIdleEffects();
       this.activity();
       this.render(mood, status);
       this.scheduleIdle();
     }
 
+    setGaze(x = 0, y = 0) {
+      cancelAnimationFrame(this.gazeFrame);
+      const fromX = this.gazeX;
+      const fromY = this.gazeY;
+      if (this.paused || (x === fromX && y === fromY)) {
+        this.gazeX = x;
+        this.gazeY = y;
+        this.draw();
+        return;
+      }
+
+      const duration = x === 0 && y === 0 ? 260 : 180;
+      const start = performance.now();
+      const step = now => {
+        const progress = clamp((now - start) / duration);
+        const eased = 1 - (1 - progress) ** 3;
+        this.gazeX = mix(fromX, x, eased);
+        this.gazeY = mix(fromY, y, eased);
+        this.draw();
+        if (progress < 1) this.gazeFrame = requestAnimationFrame(step);
+      };
+      this.gazeFrame = requestAnimationFrame(step);
+    }
+
     draw() {
-      this.face.setAttribute('transform', 'rotate(' + this.angle + ' 127 137)');
+      const x = this.gazeX;
+      const y = this.gazeY;
+      const yaw = x * 42 * Math.PI / 180;
+      const pitch = y * 28 * Math.PI / 180;
+      const cosYaw = Math.cos(yaw);
+      const sinYaw = Math.sin(yaw);
+      const cosPitch = Math.cos(pitch);
+      const sinPitch = Math.sin(pitch);
+      const shiftX = x * 2.6;
+      const shiftY = y * 1.8;
+      this.disc.setAttribute('transform', `translate(${shiftX} ${shiftY})`);
+      this.face.setAttribute('transform', `rotate(${this.angle} 127 137)`);
+
+      // Lift each point of the original Bézier onto the same sphere before rotating it.
+      const rotatePoint = (px, py) => {
+        const u = px - 127;
+        const v = py - 137;
+        const depth = Math.sqrt(Math.max(0, 58 ** 2 - u ** 2 - v ** 2));
+        const turnedDepth = depth * cosYaw - u * sinYaw;
+        return [127 + u * cosYaw + depth * sinYaw + shiftX,
+          137 + v * cosPitch + turnedDepth * sinPitch + shiftY,
+          turnedDepth * cosPitch - v * sinPitch];
+      };
+
       this.paths.forEach((path, index) => {
-        const [sx,sy,cx,cy,ex,ey] = this.coords[index].map((value, dimension) =>
-          value + (index < 2 && this.look ? this.look[dimension % 2] : 0));
-        path.setAttribute('d', `M${sx} ${sy}Q${cx} ${cy} ${ex} ${ey}`);
-        path.setAttribute('stroke-width', this.widths[index]);
+        const [sx,sy,cx,cy,ex,ey] = this.coords[index];
+        let width = this.widths[index];
+        let d = `M${sx} ${sy}Q${cx} ${cy} ${ex} ${ey}`;
+        if (x || y) {
+          const point = t => {
+            const i = 1 - t;
+            return rotatePoint(i * i * sx + 2 * i * t * cx + t * t * ex,
+              i * i * sy + 2 * i * t * cy + t * t * ey);
+          };
+          let [leftX, leftY] = point(0);
+          d = `M${leftX} ${leftY}`;
+          // Four short quadratic segments capture curvature through the turn.
+          for (let segment = 0; segment < 4; segment++) {
+            const [mx, my] = point((segment + .5) / 4);
+            const [rightX, rightY] = point((segment + 1) / 4);
+            d += `Q${2 * mx - (leftX + rightX) / 2} ${2 * my - (leftY + rightY) / 2} ${rightX} ${rightY}`;
+            leftX = rightX;
+            leftY = rightY;
+          }
+          // Modulate stroke thickness by the change in depth of the surface normal.
+          const neutralDepth = Math.sqrt(58 ** 2 - (pointOnCurve(sx, cx, ex) - 127) ** 2
+            - (pointOnCurve(sy, cy, ey) - 137) ** 2);
+          width *= Math.max(.28, Math.min(1.12, point(.5)[2] / neutralDepth));
+        }
+        path.setAttribute('d', d);
+        path.setAttribute('stroke-width', width);
       });
     }
 
@@ -219,14 +346,22 @@
       this.angle = 0;
       this.transition = false;
       this.suspendedAt = null;
+      this.spinning = false;
       this.draw();
+      if (this.autoLogo === 'entering') {
+        this.autoLogo = 'holding';
+        this.logoEnd = performance.now() + randomDelay(3000, 5000);
+      } else if (this.autoLogo === 'returning') {
+        this.resetIdleEffects();
+      }
+      this.scheduleIdle();
     }
 
     render(mood, status) {
       this.symbol(status);
       if (this.target === mood) return;
       cancelAnimationFrame(this.frame);
-      this.look = null;
+      if (mood === 'clock' || mood === 'tired' || mood === 'sleep') this.setGaze();
       const from = this.coords;
       const widths = this.widths;
       const initial = this.angle;
@@ -239,6 +374,7 @@
         return;
       }
       this.transition = true;
+      this.spinning = spin;
       this.startedAt = performance.now();
       this.suspendedAt = null;
       const duration = spin ? 2050 : mood === 'blink' ? 120 : 360;

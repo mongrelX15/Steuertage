@@ -70,6 +70,18 @@
     }
     return answers;
   }
+  function revise(answers, id, value) {
+    const next = normalize({ ...answers, [id]: value });
+    if (answers[id] !== value && Object.hasOwn(answers, id)) {
+      const dependent = { sites: ['zones', 'location'], devices: ['visible', 'network'] };
+      for (const key of dependent[id] || []) delete next[key];
+    }
+    const applicable = new Set(flow(next).map(question => question.id));
+    for (const question of flow(answers)) {
+      if (!applicable.has(question.id)) delete next[question.id];
+    }
+    return next;
+  }
   const method = a => !home(a) ? null : a.detection === 'network' && devices(a) ? 'reachability'
     : a.detection === 'custom' && a.custom === 'combined' && devices(a) ? 'combined'
     : a.detection === 'custom' && a.custom === 'signal' ? 'signal' : null;
@@ -117,12 +129,12 @@
     add('holidays', 'Feiertagsanzeige einstellen', 'Set the public holiday display',
       a.holidays === 'yes' ? 'Deutschland (DE) · ' + regions[a.region] + ' (' + a.region + '). Das betrifft die Kalenderanzeige.' : 'Feiertagsanzeige deaktiviert lassen.',
       a.holidays === 'yes' ? 'Germany (DE) · ' + regions[a.region] + ' (' + a.region + '). This affects the calendar display.' : 'Keep the holiday display off.');
-    if (home(a)) add('standby', 'Standby-Verhalten prüfen', 'Check standby behavior',
-      'Versetze das Gerät nach Feierabend in den Standby und prüfe in Steuertage, ob es weiterhin als erreichbar angezeigt wird. Bleibt es erreichbar, kann die Netzwerkprüfung Arbeitszeit erfassen. Verwende dann bei Bedarf einen eigenen Arbeitsstatus, allein oder kombiniert.',
-      'Put the device to sleep after work and check whether Steuertage still shows it as reachable. If so, network detection may still record time. Use a custom work status alone or in combination if needed.');
+    if (detection === 'reachability' || detection === 'combined') add('standby', 'Standby-Verhalten prüfen', 'Check standby behavior',
+      'Manche Geräte, besonders MacBooks, bleiben im Standby erreichbar. Versetze dein Gerät nach Feierabend in den Standby und prüfe in Steuertage, ob es weiterhin als erreichbar angezeigt wird. Bleibt es erreichbar, kann die Netzwerkprüfung Arbeitszeit erfassen. Verwende dann bei Bedarf einen eigenen Arbeitsstatus, allein oder kombiniert.',
+      'Some devices, especially MacBooks, remain reachable in standby. Put your device to sleep after work and check whether Steuertage still shows it as reachable. If so, network detection may still record time. Use a custom work status alone or in combination if needed.');
     return steps;
   }
-  const api = { weekdays, questions, flow, options, normalize, method, complete, durationLabel, recommendation };
+  const api = { weekdays, questions, flow, options, normalize, revise, method, complete, durationLabel, recommendation };
   if (typeof module !== 'undefined') module.exports = api;
   else root.SteuertageAdvisorRules = api;
 })(globalThis);

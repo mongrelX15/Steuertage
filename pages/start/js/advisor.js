@@ -1,6 +1,6 @@
 (() => {
   const { label: tr } = window.SteuertageSite;
-  const { weekdays, flow, options, normalize, complete, durationLabel, recommendation } = window.SteuertageAdvisorRules;
+  const { weekdays, flow, options, normalize, revise, complete, durationLabel, recommendation } = window.SteuertageAdvisorRules;
   const key = 'steuertage-advisor-v2';
   const $ = id => document.getElementById(id);
   const box = $('question');
@@ -14,6 +14,7 @@
   let current = saved?.current || 'mode';
   let checked = Array.isArray(saved?.checked) ? new Set(saved.checked) : new Set();
   let temporaryStorage = false;
+  let ignorePointerUntil = 0;
 
   function persist() {
     try { localStorage.setItem(key, JSON.stringify({ answers, current, checked: [...checked] })); }
@@ -36,7 +37,7 @@
   }
   function change(id, value) {
     if (JSON.stringify(answers[id]) !== JSON.stringify(value)) checked.clear();
-    answers = normalize({ ...answers, [id]: value });
+    answers = revise(answers, id, value);
     feedback.textContent = '';
     persist();
   }
@@ -85,11 +86,12 @@
     const group = el('div', '', { class: 'choices', role: 'group', 'aria-labelledby': 'advisor-title' });
     const choices = options(question, answers);
     for (const option of choices) {
-      const choice = button(pair(option.name), () => {
+      const choice = button(pair(option.name), event => {
+        if (question.id !== current || (event.detail && performance.now() < ignorePointerUntil)) return;
+        ignorePointerUntil = performance.now() + 280;
         change(question.id, option.value);
-        for (const sibling of group.children) sibling.setAttribute('aria-pressed', String(sibling === choice));
-        const path = flow(answers);
-        updateNavigation(path.findIndex(q => q.id === current), path.length);
+        advance();
+        if (current !== 'done') mascot.react('approve');
       });
       choice.disabled = option.disabled;
       choice.setAttribute('aria-pressed', String(answers[question.id] === option.value));
@@ -159,7 +161,7 @@
   function updateNavigation(index, total) {
     const finished = index === total;
     $('back').disabled = index === 0;
-    $('next').hidden = finished;
+    $('next').hidden = finished || !['duration', 'days'].includes(current);
     $('next').disabled = !finished && !Object.hasOwn(answers, current);
     $('next').textContent = index === total - 1 ? tr('Anleitung anzeigen', 'Show guide') : tr('Weiter', 'Continue');
     const progress = $('advisor-progress');
@@ -189,11 +191,16 @@
     mascot.set(question ? 'attentive' : 'happy', question ? 'question' : 'flag');
     if (focus) heading.focus({ preventScroll: true });
   }
-  $('next').addEventListener('click', () => {
+  function advance() {
     if (!Object.hasOwn(answers, current)) return;
     const path = flow(answers);
     current = path[path.findIndex(q => q.id === current) + 1]?.id || 'done';
     render(true);
+  }
+  $('next').addEventListener('click', event => {
+    if (event.detail && performance.now() < ignorePointerUntil) return;
+    ignorePointerUntil = performance.now() + 280;
+    advance();
   });
   $('back').addEventListener('click', () => {
     const path = flow(answers);

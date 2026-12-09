@@ -11,6 +11,7 @@
   <script defer src="js/site.js"></script>
 <script defer src="js/mascot.js"></script>
 <script defer src="js/home.js"></script>
+<script defer src="js/export-preview.js"></script>
 </head>
 <body>
   <a href="#main" class="skip" data-en="Skip to content">Zum Inhalt</a>
@@ -52,7 +53,7 @@
 </article>
 <article class="card">
 <h3  data-en="Review and export">Auswerten und exportieren</h3>
-<p  data-en="Check monthly and yearly totals and export your workdays as CSV, TXT or HTML. Version 1.1 adds PDF.">Sieh Monats- und Jahreswerte ein und exportiere deine Arbeitstage als CSV, TXT oder HTML. In Version 1.1 kommt PDF hinzu.</p>
+<p  data-en="Check monthly and yearly totals and export your workdays as PDF, CSV, TXT or HTML.">Sieh Monats- und Jahreswerte ein und exportiere deine Arbeitstage als PDF, CSV, TXT oder HTML.</p>
 </article></div>
 </section>
 <div class="band">
@@ -68,6 +69,45 @@
 <figcaption id="manual-caption" data-en="Manual day selection in dark mode">Manuelle Tagesauswahl im dunklen Design</figcaption>
 </figure></div>
 </section></div>
+<section id="export" class="export-story">
+  <div class="export-pin">
+    <div class="export-intro">
+      <h2 data-en="Your year. Ready to export.">Dein Jahr. Bereit zum Export.</h2>
+      <p data-en="From a recorded workday to your annual report. Choose the format you need for your records.">Vom erfassten Arbeitstag zur Jahresauswertung. Wähle das passende Format für deine Unterlagen.</p>
+    </div>
+    <div class="export-stage">
+      <article class="export-statistics" aria-label="Jahresstatistik mit Beispieldaten">
+        <header><span data-en="Annual report">Jahresauswertung</span><strong>2026</strong></header>
+        <div class="export-total"><strong>216</strong><span data-en="Workdays">Arbeitstage</span></div>
+        <div class="export-metric"><span>Homeoffice</span><b>134</b><i style="--width:62%;--color:#48c9a0"></i></div>
+        <div class="export-metric"><span data-en="On-site">Arbeitsstätte</span><b>82</b><i style="--width:38%;--color:#6eaff4"></i></div>
+        <div class="export-action"><button type="button" class="export-pdf" data-en="Preview PDF">PDF ansehen</button><span class="export-pointer" aria-hidden="true">➤</span></div>
+      </article>
+      <div class="export-flow" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="export-output">
+        <article class="export-sheet" aria-label="Vorschau der Beispieldatei">
+          <div class="sheet-title"><img src="assets/logo.png" alt="" width="31" height="31"><strong>Steuertage</strong><b id="export-type">PDF</b></div>
+          <small data-en="ANNUAL REPORT">JAHRESAUSWERTUNG</small>
+          <strong class="sheet-year">2026</strong>
+          <div class="sheet-preview" id="sheet-preview">
+            <div><span data-en="Workdays">Arbeitstage</span><b>216</b></div>
+            <div><span>Homeoffice</span><b data-en="134 days">134 Tage</b></div>
+            <div><span data-en="On-site">Arbeitsstätte</span><b data-en="82 days">82 Tage</b></div>
+          </div>
+          <small data-en="Sample data · Gustav">Beispieldaten · Gustav</small>
+        </article>
+        <div class="export-berta" aria-hidden="true"><span class="export-mascot"></span><span data-en="Your export is ready!">Dein Export ist bereit!</span></div>
+      </div>
+    </div>
+    <div class="export-formats" role="group" aria-label="Formatvorschau">
+      <button type="button" data-format="PDF" aria-pressed="true">PDF</button>
+      <button type="button" data-format="CSV" aria-pressed="false">CSV</button>
+      <button type="button" data-format="TXT" aria-pressed="false">TXT</button>
+      <button type="button" data-format="HTML" aria-pressed="false">HTML</button>
+    </div>
+  </div>
+</section>
+
 <section class="wrap " id="local">
 <h2  data-en="Your data stays with you">Deine Daten bleiben bei dir</h2>
 <p  data-en="Steuertage processes calendar and detection data locally in Home Assistant. Berta’s setup advisor processes your answers directly in your browser.">Steuertage verarbeitet Kalender- und Erkennungsdaten lokal in Home Assistant. Auch Bertas Einrichtungsberater wertet deine Antworten direkt im Browser aus.</p>
@@ -91,7 +131,7 @@
 <p  data-en="Record, review and export workdays.">Arbeitstage erfassen, prüfen und für die Steuer exportieren.</p>
 </article></li>
 <li><span class="version" aria-hidden="false">1.1</span>
-<article class="card"><span class="status" data-en="Beta testing">Beta-Phase</span>
+<article class="card"><span class="status" data-en="Released">Veröffentlicht</span>
 <h3  data-en="Workplaces and home office">Arbeitsstätten und Homeoffice</h3>
 <p  data-en="Multiple workplaces per person and more flexible home office detection.">Mehrere Arbeitsstätten pro Person und flexiblere Homeoffice-Erkennung.</p>
 </article></li>

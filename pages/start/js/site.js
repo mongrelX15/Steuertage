@@ -73,18 +73,15 @@
   }
   const stage = document.querySelector('.hero-stage');
   if (stage) {
-    const hero = stage.closest('.hero');
-    let frame = null;
-    const parallax = () => {
-      if (frame !== null || motion.matches || document.hidden) return;
+    let frame;
+    addEventListener('scroll', () => {
+      if (frame || motion.matches || document.hidden) return;
       frame = requestAnimationFrame(() => {
         frame = null;
-        const bounds = hero.getBoundingClientRect();
-        if (bounds.bottom <= 0 || bounds.top >= innerHeight) return;
-        stage.style.backgroundPosition = 'center ' + Math.min(Math.max(-bounds.top * .08, 0), 22) + 'px';
+        const top = stage.closest('.hero').getBoundingClientRect().top;
+        stage.style.translate = '0 ' + Math.min(Math.max(-top * .08, 0), 22) + 'px';
       });
-    };
-    addEventListener('scroll', parallax, { passive: true });
-    motion.addEventListener('change', () => { if (motion.matches) stage.style.backgroundPosition = ''; });
+    }, { passive: true });
+    motion.addEventListener('change', () => { if (motion.matches) stage.style.translate = ''; });
   }
 })();
