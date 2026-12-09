@@ -75,7 +75,7 @@
         }
       }
     }, { threshold: .12 });
-    for (const node of document.querySelectorAll('main section.wrap > h2, figure, .timeline .card')) reveal.observe(node);
+    for (const node of document.querySelectorAll('main section.wrap > h2, figure, .roadmap-cards .card, .export-demo')) reveal.observe(node);
   }
   const stage = document.querySelector('.hero-stage');
   if (stage) {

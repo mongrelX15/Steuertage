@@ -11,7 +11,7 @@
   <script defer src="js/site.js"></script>
 <script defer src="js/mascot.js"></script>
 <script defer src="js/home.js"></script>
-<script defer src="js/detection-preview.js"></script>
+<script defer src="js/product-preview.js"></script>
 <script defer src="js/export-preview.js"></script>
 </head>
 <body>
@@ -24,7 +24,7 @@
 <a href="setup.html" data-en="Setup advisor">Einrichtungsberater</a>
 <a href="roadmap.html" data-en="Roadmap">Roadmap</a>
 <a href="documentation.html" data-en="Documentation">Dokumentation</a>
-<a href="impressum.html" data-en="Legal notice">Impressum</a></div>
+</div>
     <div class="controls"><button id="theme" type="button" aria-label="Farbschema" title="Farbschema"><span class="theme-glyph" aria-hidden="true"></span></button><button id="language" type="button" lang="en">EN</button></div>
   </nav></header>
   <main id="main">
@@ -43,102 +43,74 @@
 </div></div>
 </section>
 <div class="band">
-<section class="wrap product-calendar" id="calendar">
-  <p class="eyebrow" data-en="Calendar">Kalender</p>
-  <h2 data-en="See where you worked at a glance.">Auf einen Blick sehen, wo du gearbeitet hast.</h2>
-  <p data-en="Check your recorded workdays. Add or correct individual days or select several days at once.">Prüfe deine erfassten Arbeitstage. Ergänze oder korrigiere einzelne Tage oder bearbeite mehrere auf einmal.</p>
-  <figure class="product-shot">
-    <a href="assets/Kalender.PNG" aria-labelledby="calendar-caption"><img src="assets/Kalender.PNG" width="1536" height="1024" loading="lazy" decoding="async" alt=""></a>
-    <figcaption id="calendar-caption" data-en="Calendar with a monthly summary · Styled product image from the README">Kalender mit Monatsübersicht · Gestaltete Produktansicht aus der README</figcaption>
-  </figure>
-  <div class="day-legend">
-    <span class="day-tag day-office" data-en="On-site">Arbeitsstätte</span>
-    <span class="day-tag day-home" data-en="Home office">Homeoffice</span>
+<section class="wrap product-section" id="calendar">
+  <div class="product-copy">
+    <p class="eyebrow" data-en="Calendar">Kalender</p>
+    <h2 data-en="See where you worked at a glance.">Auf einen Blick sehen, wo du gearbeitet hast.</h2>
+    <p data-en="Check your recorded workdays. Add or correct individual days or edit several at once.">Prüfe deine erfassten Arbeitstage. Ergänze oder korrigiere einzelne Tage oder bearbeite mehrere auf einmal.</p>
+    <ul class="calendar-legend">
+      <li data-kind="office" data-en="On-site">Arbeitsstätte</li>
+      <li data-kind="home" data-en="Home office">Homeoffice</li>
+      <li data-kind="leave" data-en="Leave">Urlaub</li>
+    </ul>
   </div>
-  <p><a href="#detection" data-en="See how a workday is detected">So erkennt Steuertage einen Arbeitstag</a></p>
+  <div class="card calendar-demo">
+    <table class="month-grid">
+      <caption><strong data-en="December 2026">Dezember 2026</strong><small data-en="Example calendar">Beispielkalender</small></caption>
+      <thead><tr><th scope="col" data-en="Mon">Mo</th><th scope="col" data-en="Tue">Di</th><th scope="col" data-en="Wed">Mi</th><th scope="col" data-en="Thu">Do</th><th scope="col" data-en="Fri">Fr</th><th scope="col" data-en="Sat">Sa</th><th scope="col" data-en="Sun">So</th></tr></thead>
+      <tbody>
+      <tr><td></td><td data-kind="home" data-stage="1"><span>1</span><small><span class="sr-only" data-en="Home office">Homeoffice</span><span aria-hidden="true" data-en="H">H</span></small></td><td data-kind="home" data-stage="1"><span>2</span><small><span class="sr-only" data-en="Home office">Homeoffice</span><span aria-hidden="true" data-en="H">H</span></small></td><td data-kind="office" data-stage="1"><span>3</span><small><span class="sr-only" data-en="On-site">Arbeitsstätte</span><span aria-hidden="true" data-en="O">A</span></small></td><td data-kind="home" data-stage="1"><span>4</span><small><span class="sr-only" data-en="Home office">Homeoffice</span><span aria-hidden="true" data-en="H">H</span></small></td><td><span>5</span></td><td><span>6</span></td></tr>
+      <tr><td data-kind="home" data-stage="1"><span>7</span><small><span class="sr-only" data-en="Home office">Homeoffice</span><span aria-hidden="true" data-en="H">H</span></small></td><td data-kind="home" data-stage="1"><span>8</span><small><span class="sr-only" data-en="Home office">Homeoffice</span><span aria-hidden="true" data-en="H">H</span></small></td><td data-kind="office" data-stage="1"><span>9</span><small><span class="sr-only" data-en="On-site">Arbeitsstätte</span><span aria-hidden="true" data-en="O">A</span></small></td><td data-kind="home" data-stage="1"><span>10</span><small><span class="sr-only" data-en="Home office">Homeoffice</span><span aria-hidden="true" data-en="H">H</span></small></td><td data-kind="home" data-stage="1"><span>11</span><small><span class="sr-only" data-en="Home office">Homeoffice</span><span aria-hidden="true" data-en="H">H</span></small></td><td><span>12</span></td><td><span>13</span></td></tr>
+      <tr><td data-kind="leave" data-stage="2"><span>14</span><small><span class="sr-only" data-en="Leave">Urlaub</span><span aria-hidden="true" data-en="L">U</span></small></td><td data-kind="leave" data-stage="2"><span>15</span><small><span class="sr-only" data-en="Leave">Urlaub</span><span aria-hidden="true" data-en="L">U</span></small></td><td data-kind="leave" data-stage="2"><span>16</span><small><span class="sr-only" data-en="Leave">Urlaub</span><span aria-hidden="true" data-en="L">U</span></small></td><td data-kind="leave" data-stage="2"><span>17</span><small><span class="sr-only" data-en="Leave">Urlaub</span><span aria-hidden="true" data-en="L">U</span></small></td><td data-kind="leave" data-stage="2"><span>18</span><small><span class="sr-only" data-en="Leave">Urlaub</span><span aria-hidden="true" data-en="L">U</span></small></td><td><span>19</span></td><td><span>20</span></td></tr>
+      <tr><td><span>21</span></td><td><span>22</span></td><td><span>23</span></td><td><span>24</span></td><td><span>25</span></td><td><span>26</span></td><td><span>27</span></td></tr>
+      <tr><td><span>28</span></td><td><span>29</span></td><td><span>30</span></td><td><span>31</span></td><td></td><td></td><td></td></tr>
+      </tbody>
+    </table>
+  </div>
 </section>
 </div>
 
-<section class="wrap product-intro" id="detection">
-  <p class="eyebrow" data-en="Detection &amp; tracking">Erkennen und erfassen</p>
-  <h2 data-en="From a network response to a calendar entry.">Von der Netzwerkantwort zum Kalendereintrag.</h2>
-  <p data-en="This simulated workday uses active network checks. The person is in their home zone on a regular working day and the example minimum is two hours. The demo runs in your browser and sends no network probes.">Dieses Beispiel zeigt einen regulären Arbeitstag mit aktiver Netzwerkprüfung. Die Person ist in ihrer Home-Zone, als Mindestdauer sind zwei Stunden eingestellt. Die Simulation läuft im Browser und sendet keine Netzwerkprüfungen.</p>
-</section>
-<section class="detection-story" aria-label="Simulation der Homeoffice-Erkennung" data-en-label="Home office detection simulation">
-  <div class="wrap detection-pin">
-    <div class="card detection-demo">
-      <div class="detection-network">
-        <strong>Steuertage</strong><span class="detection-wire" aria-hidden="true"><i></i></span>
+<section class="wrap product-section" id="detection">
+  <div class="product-copy">
+    <p class="eyebrow" data-en="Automatic detection">Automatische Erkennung</p>
+    <h2 data-en="Let Steuertage detect your workdays.">Arbeitstage automatisch erkennen.</h2>
+    <p data-en="At home, Steuertage can use your work computer’s reachability to detect that you are working. At the office, attendance in a configured workplace zone counts.">Im Homeoffice kann Steuertage die Erreichbarkeit deines Arbeitsrechners zur Erkennung nutzen. Im Büro zählt die Anwesenheit in einer eingerichteten Arbeitsstätten-Zone.</p>
+    <p><a href="documentation.html#homeoffice" data-en="How automatic detection works">So funktioniert die automatische Erkennung</a></p>
+  </div>
+  <figure class="card ping-demo">
+    <div class="ping-route">
+      <div class="ping-device">
+        <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M7 23 24 7l17 16v16a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2Z"/><path d="M24 32V20m0 7 8-7m-8 7-8-7"/><circle cx="24" cy="17" r="2"/><circle cx="34" cy="18" r="2"/><circle cx="14" cy="18" r="2"/></svg>
+        <strong>Home Assistant</strong>
+      </div>
+      <span class="ping-line" aria-hidden="true"><i></i></span>
+      <div class="ping-device">
+        <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="10" y="9" width="28" height="22" rx="3"/><path d="m10 31-5 7h38l-5-7"/></svg>
         <strong data-en="Work computer">Arbeitsrechner</strong>
       </div>
-      <ol class="detection-steps" aria-label="Ablauf der Simulation" data-en-label="Simulation steps">
-        <li data-en="Check the computer’s reachability.">Erreichbarkeit des Arbeitsrechners prüfen.</li>
-        <li data-en="Send a ping to the work computer.">Ping an den Arbeitsrechner senden.</li>
-        <li data-en="The computer responds. Time starts counting.">Der Rechner antwortet. Die Zeiterfassung startet.</li>
-        <li data-en="The computer has been reachable for one hour.">Der Rechner ist seit einer Stunde erreichbar.</li>
-        <li data-en="The two-hour threshold has been reached.">Die Mindestdauer von zwei Stunden ist erreicht.</li>
-        <li data-en="The home office day appears in the calendar and counts towards the totals.">Der Homeoffice-Tag erscheint im Kalender und zählt in der Auswertung mit.</li>
-      </ol>
-      <div class="detection-time">
-        <label for="detection-elapsed" data-en="Reachable time">Erreichbarkeitsdauer</label>
-        <progress id="detection-elapsed" value="0" max="120" hidden></progress>
-        <strong id="detection-time" aria-hidden="true">0 / 2 h</strong>
-      </div>
-      <div class="detection-result">
-        <strong class="detection-date" aria-hidden="true">14</strong>
-        <span data-en="Example calendar · 14 October">Beispielkalender · 14. Oktober</span>
-        <strong class="day-tag day-home" data-en="Home office">Homeoffice</strong>
-        <small data-en="+1 for October and the year">+1 für Oktober und das Jahr</small>
-      </div>
-      <div class="detection-controls" hidden>
-        <button id="detection-back" type="button" data-en="Previous step">Vorheriger Schritt</button>
-        <button id="detection-next" type="button" data-en="Next step">Nächster Schritt</button>
-        <span id="detection-announcement" role="status" class="sr-only"></span>
-      </div>
     </div>
-    <aside class="card office-example">
-      <span class="day-tag day-office" data-en="On-site">Arbeitsstätte</span>
-      <h3 data-en="At the office, your zone tracks attendance.">Im Büro zählt die Anwesenheit in deiner Zone.</h3>
-      <p data-en="Home Assistant reports when a person is in a configured workplace zone. Once the attendance threshold is met on a regular working day, Steuertage can record an on-site day.">Home Assistant meldet, wenn eine Person in einer eingerichteten Arbeitsstätten-Zone ist. Erreicht ihre Anwesenheit an einem regulären Arbeitstag die Mindestdauer, kann Steuertage einen Bürotag erfassen.</p>
-    </aside>
-  </div>
-</section>
-
-<div class="band">
-<section class="wrap product-statistics" id="statistics">
-  <div>
-    <p class="eyebrow" data-en="Statistics">Auswerten</p>
-    <h2 data-en="From one workday to the whole year.">Vom einzelnen Arbeitstag zum ganzen Jahr.</h2>
-    <p data-en="The monthly view shows where you worked this month. The annual view adds up your recorded workdays and gives you the figures for your export.">In der Monatsansicht siehst du, wo du im jeweiligen Monat gearbeitet hast. Die Jahresansicht summiert deine erfassten Arbeitstage und liefert die Zahlen für den Export.</p>
-    <div class="actions"><a href="#export" class="button" data-en="Explore export formats">Exportformate ansehen</a></div>
-  </div>
-  <figure class="product-shot">
-    <a href="assets/Daten.PNG" aria-labelledby="statistics-caption"><img src="assets/Daten.PNG" width="1536" height="1024" loading="lazy" decoding="async" alt=""></a>
-    <figcaption id="statistics-caption" data-en="Data &amp; export · Styled product image from the README">Daten &amp; Export · Gestaltete Produktansicht aus der README</figcaption>
+    <figcaption data-en="Simulated reachability check">Simulierte Erreichbarkeitsprüfung</figcaption>
   </figure>
 </section>
-</div>
-<section id="export" class="export-story">
-  <div class="export-pin">
-    <div class="export-intro">
-      <h2 data-en="Your year. Ready to export.">Dein Jahr. Bereit zum Export.</h2>
-      <p data-en="From a recorded workday to your annual report. Choose the format you need for your records.">Vom erfassten Arbeitstag zur Jahresauswertung. Wähle das passende Format für deine Unterlagen.</p>
+
+<div class="band" id="statistics">
+<section class="wrap product-section" id="export">
+  <div class="product-copy">
+    <p class="eyebrow" data-en="Statistics &amp; export">Statistik und Export</p>
+    <h2 data-en="Your year. Ready to export.">Dein Jahr. Bereit zum Export.</h2>
+    <p data-en="Review your monthly and annual totals. Export a PDF for your records, use CSV in a spreadsheet, or open the data as text or HTML.">Sieh dir deine Monats- und Jahreswerte an. Exportiere ein PDF für deine Unterlagen, nutze CSV in einer Tabellenkalkulation oder öffne die Daten als TXT oder HTML.</p>
+  </div>
+  <div class="card export-demo">
+    <div class="export-formats" role="group" aria-label="Formatvorschau" data-en-label="Format preview" hidden>
+      <button type="button" data-format="PDF" aria-pressed="true" aria-controls="export-example">PDF</button>
+      <button type="button" data-format="CSV" aria-pressed="false" aria-controls="export-example">CSV</button>
+      <button type="button" data-format="TXT" aria-pressed="false" aria-controls="export-example">TXT</button>
+      <button type="button" data-format="HTML" aria-pressed="false" aria-controls="export-example">HTML</button>
     </div>
-    <div class="export-stage">
-      <article class="export-statistics" aria-label="Jahresstatistik mit Beispieldaten" data-en-label="Annual statistics with sample data">
-        <header><span data-en="Annual report">Jahresauswertung</span><strong>2026</strong></header>
-        <div class="export-total"><strong>216</strong><span data-en="Workdays">Arbeitstage</span></div>
-        <div class="export-metric"><span data-en="Home office">Homeoffice</span><b>134</b><i style="--width:62%;--color:#48c9a0"></i></div>
-        <div class="export-metric"><span data-en="On-site">Arbeitsstätte</span><b>82</b><i style="--width:38%;--color:#6eaff4"></i></div>
-        <div class="export-action"><button type="button" class="export-pdf" data-en="Preview PDF">PDF ansehen</button><span class="export-pointer" aria-hidden="true">➤</span></div>
-      </article>
-      <div class="export-flow" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
-      <div class="export-output">
-        <article class="export-sheet" aria-label="Vorschau der Beispieldatei" data-en-label="Sample file preview">
-          <div class="sheet-title"><img src="assets/logo.png" alt="" width="31" height="31"><strong>Steuertage</strong><b id="export-type">PDF</b></div>
-          <small data-en="ANNUAL REPORT">JAHRESAUSWERTUNG</small>
-          <strong class="sheet-year">2026</strong>
-          <div class="sheet-preview" id="sheet-preview">
+    <div id="export-example">
+      <h3 data-en="Annual report 2026">Jahresauswertung 2026</h3>
+      <p data-en="Sample data">Beispieldaten</p>
+      <div class="export-sample" aria-live="polite">
             <table>
               <thead><tr><th scope="col" data-en="Category">Kategorie</th><th scope="col" data-en="Days">Tage</th></tr></thead>
               <tbody>
@@ -147,22 +119,12 @@
                 <tr><th scope="row" data-en="On-site">Arbeitsstätte</th><td>82</td></tr>
               </tbody>
             </table>
-            <pre hidden></pre>
-          </div>
-          <small data-en="Sample data · Gustav">Beispieldaten · Gustav</small>
-        </article>
-        <div class="export-berta" aria-hidden="true"><span class="export-mascot"></span><span data-en="Your export is ready!">Dein Export ist bereit!</span></div>
+        <pre hidden></pre>
       </div>
-    </div>
-    <div class="export-formats" role="group" aria-label="Formatvorschau" data-en-label="Format preview">
-      <button type="button" data-format="PDF" aria-pressed="true">PDF</button>
-      <button type="button" data-format="CSV" aria-pressed="false">CSV</button>
-      <button type="button" data-format="TXT" aria-pressed="false">TXT</button>
-      <button type="button" data-format="HTML" aria-pressed="false">HTML</button>
     </div>
   </div>
 </section>
-
+</div>
 <section class="wrap " id="local">
 <h2  data-en="Your data stays with you">Deine Daten bleiben bei dir</h2>
 <p  data-en="Steuertage processes calendar and detection data locally in Home Assistant. Berta’s setup advisor processes your answers directly in your browser.">Steuertage verarbeitet Kalender- und Erkennungsdaten lokal in Home Assistant. Auch Bertas Einrichtungsberater wertet deine Antworten direkt im Browser aus.</p>
@@ -171,7 +133,7 @@
 <div class="band">
 <section class="wrap callout" id="get-started">
 <h2  data-en="Set up Steuertage">Steuertage einrichten</h2>
-<p data-en="Open the Home Assistant Marketplace (HACS), search for Steuertage and download it. Restart Home Assistant, then open Settings → Devices &amp; services → Add integration and select Steuertage.">Öffne den Home Assistant Marketplace (HACS), suche nach Steuertage und lade es herunter. Starte Home Assistant neu. Öffne anschließend Einstellungen → Geräte &amp; Dienste → Integration hinzufügen und wähle Steuertage.</p>
+<p data-en="Download Steuertage in HACS, restart Home Assistant and add Steuertage under Settings → Devices &amp; services.">Lade Steuertage in HACS herunter, starte Home Assistant neu und füge Steuertage unter Einstellungen → Geräte &amp; Dienste hinzu.</p>
 <div class="actions">
 <a href="setup.html" class="button primary" data-en="Set up with Berta">Mit Berta einrichten</a>
 <a href="documentation.html#installation" class="button" data-en="Installation details">Details zur Installation</a></div>
