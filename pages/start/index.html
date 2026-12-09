@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Steuertage für Home Assistant erfasst Büro- und Homeoffice-Tage.">
+  <meta name="referrer" content="no-referrer">
+  <title data-en="Track your workdays · Steuertage">Arbeitstage für deine Steuer · Steuertage</title>
+  <link rel="icon" href="assets/logo.png">
+  <link rel="stylesheet" href="css/site.css">
+  <script defer src="js/site.js"></script>
+<script defer src="js/mascot.js"></script>
+<script defer src="js/home.js"></script>
+</head>
+<body>
+  <a href="#main" class="skip" data-en="Skip to content">Zum Inhalt</a>
+  <header class="top">
+<nav class="wrap nav" aria-label="Steuertage">
+    <a class="brand" href="index.html"><img src="assets/logo.png" width="36" height="36" alt="">Steuertage</a>
+    <div class="navlinks">
+<a href="installation.html" data-en="Install">Installation</a>
+<a href="setup.html" data-en="Setup advisor">Einrichtungsberater</a>
+<a href="documentation.html" data-en="Documentation">Dokumentation</a>
+<a href="index.html#roadmap" data-en="Roadmap">Roadmap</a></div>
+    <div class="controls"><button id="theme" type="button" aria-label="Farbschema" title="Farbschema"><span class="theme-glyph" aria-hidden="true"></span></button><button id="language" type="button" lang="en">EN</button></div>
+  </nav></header>
+  <main id="main">
+<section class="hero">
+<div class="wrap hero-grid">
+<div class="hero-copy">
+<p class="eyebrow" data-en="For Home Assistant">Für Home Assistant</p>
+<h1  data-en="Keep track of your workdays.">Deine Arbeitstage im Blick.</h1>
+<p  data-en="Record days at work and at home directly in Home Assistant. Review your calendar and export days for your tax records.">Erfasse Arbeitsstätte und Homeoffice direkt in Home Assistant. Prüfe deine Tage im Kalender und exportiere sie für deine Steuerunterlagen.</p>
+<div class="actions">
+<a href="setup.html" class="button primary" data-en="Set up with Berta">Mit Berta einrichten</a>
+<a href="installation.html" class="button" data-en="View installation">Installation ansehen</a></div></div>
+<div class="hero-stage">
+<button class="mascot-button" id="mascot" type="button" aria-label="Berta begrüßen"></button>
+<div class="speech"><span id="greeting" aria-hidden="true">Hallo, ich bin Berta!</span><span id="greeting-accessible" class="sr-only"></span></div>
+</div></div>
+</section>
+<section class="wrap " id="features">
+<h2  data-en="Detection, calendar and export">Automatik, Kalender und Export</h2>
+<div class="cards">
+<article class="card">
+<h3  data-en="Automatic tracking">Automatisch erfassen</h3>
+<p  data-en="Detect workdays using workplace zones and suitable home office signals.">Erkenne Arbeitstage anhand deiner Arbeitszonen und passender Homeoffice-Signale.</p>
+</article>
+<article class="card">
+<h3  data-en="Edit days in the calendar">Tage im Kalender bearbeiten</h3>
+<p  data-en="Review detected days and correct them individually or in bulk. You can also log every day manually.">Prüfe erkannte Tage und korrigiere sie einzeln oder gesammelt. Du kannst Tage auch vollständig manuell erfassen.</p>
+</article>
+<article class="card">
+<h3  data-en="Review and export">Auswerten und exportieren</h3>
+<p  data-en="Check monthly and yearly totals and export your workdays as CSV, TXT or HTML. Version 1.1 adds PDF.">Sieh Monats- und Jahreswerte ein und exportiere deine Arbeitstage als CSV, TXT oder HTML. In Version 1.1 kommt PDF hinzu.</p>
+</article></div>
+</section>
+<div class="band">
+<section class="wrap " id="screenshots">
+<h2  data-en="See Steuertage in action">So sieht Steuertage aus</h2>
+<div class="screens">
+<figure>
+<a href="assets/dashboard.webp" aria-labelledby="dashboard-caption"><img src="assets/dashboard.webp" width="1400" height="979" loading="lazy" alt=""></a>
+<figcaption id="dashboard-caption" data-en="Calendar with monthly totals in light mode">Kalender mit Monatsübersicht im hellen Design</figcaption>
+</figure>
+<figure>
+<a href="assets/manual.webp" aria-labelledby="manual-caption"><img src="assets/manual.webp" width="1400" height="978" loading="lazy" alt=""></a>
+<figcaption id="manual-caption" data-en="Manual day selection in dark mode">Manuelle Tagesauswahl im dunklen Design</figcaption>
+</figure></div>
+</section></div>
+<section class="wrap " id="local">
+<h2  data-en="Your data stays with you">Deine Daten bleiben bei dir</h2>
+<p  data-en="Steuertage processes calendar and detection data locally in Home Assistant. Berta’s setup advisor processes your answers directly in your browser.">Steuertage verarbeitet Kalender- und Erkennungsdaten lokal in Home Assistant. Auch Bertas Einrichtungsberater wertet deine Antworten direkt im Browser aus.</p>
+<a href="documentation.html#privacy" class="" data-en="Read about privacy">Datenschutz nachlesen</a>
+</section>
+<div class="band">
+<section class="wrap callout" id="get-started">
+<h2  data-en="Set up Steuertage">Steuertage einrichten</h2>
+<p  data-en="Install Steuertage from the Marketplace or ask Berta which settings suit your routine.">Installiere Steuertage aus dem Marketplace oder finde mit Berta heraus, welche Einstellungen zu deinem Alltag passen.</p>
+<div class="actions">
+<a href="setup.html" class="button primary" data-en="Set up with Berta">Mit Berta einrichten</a>
+<a href="installation.html" class="button" data-en="View installation">Installation ansehen</a></div>
+</section></div>
+<section class="wrap " id="roadmap">
+<h2  data-en="Roadmap">Roadmap</h2>
+<p  data-en="Planned features and target versions may change.">Geplante Funktionen und Versionsziele können sich ändern.</p>
+<ol class="timeline">
+<li><span class="version" aria-hidden="false">1.0</span>
+<article class="card"><span class="status" data-en="Released">Veröffentlicht</span>
+<h3  data-en="Calendar and export">Kalender und Export</h3>
+<p  data-en="Record, review and export workdays.">Arbeitstage erfassen, prüfen und für die Steuer exportieren.</p>
+</article></li>
+<li><span class="version" aria-hidden="false">1.1</span>
+<article class="card"><span class="status" data-en="Beta testing">Beta-Phase</span>
+<h3  data-en="Workplaces and home office">Arbeitsstätten und Homeoffice</h3>
+<p  data-en="Multiple workplaces per person and more flexible home office detection.">Mehrere Arbeitsstätten pro Person und flexiblere Homeoffice-Erkennung.</p>
+</article></li>
+<li><span class="version" aria-hidden="false">1.2</span>
+<article class="card"><span class="status" data-en="Planned">Geplant</span>
+<h3  data-en="Diagnostics and support">Diagnose und Support</h3>
+<p  data-en="Optional diagnostics to help troubleshoot issues.">Freiwillige Diagnoseberichte sollen bei der Fehlersuche helfen.</p>
+</article></li>
+<li><span class="version" aria-hidden="false">2.0</span>
+<article class="card"><span class="status" data-en="Planned">Geplant</span>
+<h3  data-en="Intelligent detection">Intelligente Erkennung</h3>
+<p  data-en="Combine signals for different work routines.">Mehrere Signale für unterschiedliche Arbeitsmodelle zusammenführen.</p>
+</article></li>
+<li><span class="version" aria-hidden="false">2.1</span>
+<article class="card"><span class="status" data-en="Planned">Geplant</span>
+<h3  data-en="Child sick days and modular navigation">Kinderkrankentage und modulare Navigation</h3>
+<p  data-en="Track child sick days and make additional sections easier to find.">Kinderkrankentage erfassen und zusätzliche Bereiche einfacher finden.</p>
+</article></li>
+<li><span class="version" aria-hidden="false">2.2</span>
+<article class="card"><span class="status" data-en="Future consideration">Perspektivisch</span>
+<h3  data-en="More wage replacement benefits">Weitere Lohnersatzleistungen</h3>
+<p  data-en="Cover more relevant types of absence.">Weitere passende Abwesenheiten in der Übersicht erfassen.</p>
+</article></li>
+<li><span class="version" aria-hidden="false">2.3</span>
+<article class="card"><span class="status" data-en="Future consideration">Perspektivisch</span>
+<h3  data-en="Travel costs and distances">Fahrtkosten und Entfernungen</h3>
+<p  data-en="Include commutes and distances.">Arbeitswege und Entfernungen ergänzen.</p>
+</article></li>
+<li><span class="version" aria-hidden="true"></span>
+<article class="card"><span class="status" data-en="Long term">Langfristig</span>
+<h3  data-en="Modular tax year overview">Modulare Steuerjahresübersicht</h3>
+<p  data-en="Bring relevant information for a tax year together.">Relevante Angaben für ein Steuerjahr an einem Ort bündeln.</p>
+</article></li>
+</ol>
+</section>
+<section class="wrap " id="faq">
+<h2  data-en="Frequently asked questions">Häufige Fragen</h2>
+<details>
+<summary  data-en="Do I need a work computer or tracker?">Brauche ich einen Arbeitsrechner oder Tracker?</summary>
+<p  data-en="For manual logging, a Home Assistant person is enough. Automatic detection requires a location source and, depending on your setup, a work signal.">Für die manuelle Erfassung genügt eine Person in Home Assistant. Für automatische Erkennung brauchst du passende Standort- und gegebenenfalls Arbeitssignale.</p>
+</details>
+<details>
+<summary  data-en="Can I correct automatically detected days?">Kann ich erkannte Arbeitstage korrigieren?</summary>
+<p  data-en="Yes. Select one or more days in the calendar and set the day type manually.">Ja. Wähle im Kalender einen oder mehrere Tage aus und lege die Tagesart manuell fest.</p>
+</details>
+<details>
+<summary  data-en="Where can I get help?">Wo finde ich Hilfe?</summary>
+<p  data-en="The documentation covers configuration and troubleshooting. Reach the project through its public GitHub Issues.">In der Dokumentation findest du Einstellungen und Hinweise zur Fehlersuche. Über die öffentlichen GitHub Issues erreichst du das Projekt.</p>
+</details>
+<div class="actions">
+<a href="documentation.html" class="button primary" data-en="Open documentation">Dokumentation öffnen</a>
+<a href="https://github.com/mongrelX15/Steuertage/issues" class="button" data-en="GitHub Issues">GitHub Issues</a></div>
+</section>
+  </main>
+  <footer class="wrap footer">
+<a class="brand" href="index.html"><img src="assets/logo.png" width="28" height="28" alt="">Steuertage</a>
+<div>
+<a href="https://github.com/mongrelX15/Steuertage" class="" data-en="GitHub">GitHub</a>
+<a href="https://github.com/mongrelX15/Steuertage/issues" class="" data-en="Help &amp; feedback">Hilfe &amp; Feedback</a>
+<a href="documentation.html#privacy" class="" data-en="Privacy">Datenschutz</a>
+<a href="impressum.html" data-en="Legal notice">Impressum</a>
+  </div>
+</footer>
+</body>
+</html>
