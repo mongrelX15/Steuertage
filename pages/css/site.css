@@ -64,17 +64,18 @@ button:disabled { opacity: .58; }
 .mascot-svg { display: block; width: 100%; height: auto; overflow: visible; }
 .mascot-zzz { opacity: 0; transition: opacity .32s ease; pointer-events: none; }
 .is-sleeping .mascot-zzz { opacity: 1; }
-.mascot-zzz text { opacity: 0; transform-box: fill-box; transform-origin: center; fill: #fff; paint-order: stroke; stroke: #2228; stroke-width: 1.7px; font-size: 25px; font-weight: 800; }
-.has-sleep-effects .mascot-zzz text { animation: rise 4.8s ease-out var(--delay) infinite both paused; }
-.is-sleeping:not(.is-paused) .mascot-zzz text { animation-play-state: running; }
+.mascot-zzz .sleep-letter { opacity: 0; transform-box: view-box; transform-origin: 0 0; }
+.mascot-zzz text { fill: #fff; paint-order: stroke; stroke: #2228; stroke-width: 1.7px; font-size: 25px; font-weight: 800; }
+.has-sleep-effects .mascot-zzz .sleep-letter { animation: mascot-sleep-rise 4.8s ease-out var(--delay) infinite both paused; }
+.is-sleeping:not(.is-paused) .mascot-zzz .sleep-letter { animation-play-state: running; }
 .mascot-body { transform-origin: 50% 64%; }
 .is-sleeping .mascot-body { animation: breathe 3.9s ease-in-out infinite; }
 .is-paused .mascot-body { animation-play-state: paused; }
-@keyframes rise {
-  0% { opacity: 0; transform: translate(0, 0) scale(.5); }
-  23% { opacity: .95; }
-  66% { opacity: .57; }
-  100% { opacity: 0; transform: translate(3px, -32px) scale(1.12); }
+@keyframes mascot-sleep-rise {
+  0% { opacity: 0; transform: translate(0, 0); }
+  20% { opacity: .95; }
+  65% { opacity: .55; }
+  100% { opacity: 0; transform: translate(5px, -38px); }
 }
 @keyframes breathe { 50% { transform: scale(1.014); } }
 .speech { min-height: 4.7rem; display: grid; place-items: center; max-width: 24rem; width: 100%; padding: .65rem .8rem; color: var(--ink); text-align: center; font-weight: 650; }
@@ -126,7 +127,7 @@ summary { cursor: pointer; font-weight: 700; }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
-  .mascot-zzz text { animation: none !important; }
+  .mascot-zzz .sleep-letter { animation: none !important; }
 }
 .choices input {
   max-width: 13rem;
@@ -283,19 +284,4 @@ summary { cursor: pointer; font-weight: 700; }
 @media (prefers-reduced-motion: reduce) {
   .theme-demo { display: grid; gap: .65rem; }
   .ha-preview[data-static-preview] { display: block; }
-}
-
-@media (max-width: 640px), (hover: none) and (pointer: coarse) {
-  @media (prefers-reduced-motion: no-preference) {
-    .hero-stage .has-sleep-effects .mascot-zzz text {
-      transform-box: view-box;
-      transform-origin: 0 0;
-      animation-name: hero-sleep-rise;
-    }
-  }
-}
-@keyframes hero-sleep-rise {
-  0% { opacity: 0; transform: translate(0, 0); }
-  20% { opacity: 1; }
-  100% { opacity: 0; transform: translate(3px, -36px); }
 }
