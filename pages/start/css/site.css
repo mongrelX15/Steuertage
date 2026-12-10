@@ -40,6 +40,7 @@ main section.wrap { padding-block: clamp(3rem, 7vw, 6rem); }
 .nav a, .footer a { color: var(--ink); text-decoration: none; }
 .nav a:hover, .footer a:hover { color: var(--link); }
 .navlinks a { padding-block: .42rem; }
+.top .wordmark > span { color: var(--gold); -webkit-text-stroke: 1px #584300; paint-order: stroke fill; }
 .wordmark > span { color: var(--amber); }
 .brand { display: inline-flex; gap: .55rem; align-items: center; white-space: nowrap; font-size: 1.2rem; font-weight: 800; letter-spacing: -.04em; }
 .navlinks, .controls, .actions, .footer div { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
