@@ -56,6 +56,7 @@
     message = text;
     const value = label(...message);
     accessible.textContent = value;
+    speech.parentElement.dataset.line = value;
     speech.classList.remove('is-typing');
     if (!animate || motion.matches || document.hidden || !visible) {
       speech.textContent = value;

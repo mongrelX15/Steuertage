@@ -85,23 +85,33 @@ for (const [label, options] of sizes) {
       await page.goto(base);
       const speech = page.locator(".speech");
       const line = () => page.locator("#greeting-accessible").innerText();
+      const bubble = speech.locator(".speech-bubble");
+      const greeting = page.locator("#greeting");
       const initialBounds = await speech.boundingBox();
       const mascotBounds = await page.locator("#mascot").boundingBox();
-      assert.ok(initialBounds.x > mascotBounds.x + mascotBounds.width, "bubble sits beside Berta");
-      assert.ok(initialBounds.y < mascotBounds.y + mascotBounds.height && initialBounds.y + initialBounds.height > mascotBounds.y);
-      const lightGlass = await speech.evaluate(node => getComputedStyle(node).backgroundColor);
+      const bubbleBounds = await bubble.boundingBox();
+      assert.ok(Math.abs((bubbleBounds.x + bubbleBounds.width / 2) - (mascotBounds.x + mascotBounds.width / 2)) < 1);
+      assert.ok(bubbleBounds.y >= mascotBounds.y + mascotBounds.height, "bubble sits below Berta");
+      const lightGlass = await bubble.evaluate(node => getComputedStyle(node).backgroundColor);
       await page.emulateMedia({ colorScheme: "dark" });
-      assert.notEqual(await speech.evaluate(node => getComputedStyle(node).backgroundColor), lightGlass);
+      assert.notEqual(await bubble.evaluate(node => getComputedStyle(node).backgroundColor), lightGlass);
       await page.clock.runFor(7900);
       assert.equal(await line(), "Hallo, ich bin Berta!");
-      await page.clock.runFor(2600);
+      for (let elapsed = 0; elapsed < 4000 && await line() === "Hallo, ich bin Berta!"; elapsed += 100) {
+        await page.clock.runFor(100);
+      }
       const comment = await line();
       assert.notEqual(comment, "Hallo, ich bin Berta!");
+      const typed = await greeting.textContent();
+      assert.ok(typed.length > 0 && typed.length < comment.length && comment.startsWith(typed));
       assert.equal(await page.locator("#greeting.is-typing").count(), 1);
+      const duringTyping = await bubble.boundingBox();
       await page.clock.runFor(4700);
-      assert.equal(await page.locator("#greeting").textContent(), comment);
-      assert.equal(await line(), comment);
+      assert.equal(await greeting.textContent(), comment);
+      assert.equal(await page.locator("#greeting.is-typing").count(), 0);
+      assert.deepEqual(await bubble.boundingBox(), duringTyping);
       assert.deepEqual(await speech.boundingBox(), initialBounds);
+      assert.deepEqual(await page.locator("#mascot").boundingBox(), mascotBounds);
       await page.locator("#export").scrollIntoViewIfNeeded();
       await page.clock.runFor(350);
       const offscreen = await line();
@@ -123,7 +133,7 @@ for (const [label, options] of sizes) {
       await page.emulateMedia({ reducedMotion: "reduce" });
       await page.reload();
       await page.clock.runFor(18000);
-      assert.equal(await line(), "Hallo, ich bin Berta!");
+      assert.equal(await greeting.textContent(), "Hallo, ich bin Berta!");
       assert.equal(await page.locator("#greeting.is-typing").count(), 0);
 
     } finally { await browser.close(); }
@@ -133,7 +143,7 @@ for (const [label, options] of sizes) {
 test("Berta reads each shuffled bag without repeats and scales the display time", () => {
   for (const language of [0, 1]) {
     const script = readFileSync(join(pages, "js/home.js"), "utf8");
-    const speech = { classList: { add() {}, remove() {} }, animate: () => ({ cancel() {} }) };
+    const speech = { parentElement: { dataset: {} }, classList: { add() {}, remove() {} }, animate: () => ({ cancel() {} }) };
     const accessible = {};
     const events = new Map();
     const host = { addEventListener: (name, callback) => events.set(name, callback) };
@@ -201,18 +211,23 @@ test("Berta's bubble fits at narrow and intermediate widths in both themes", asy
       await page.setViewportSize({ width, height: 900 });
       for (const colorScheme of ["light", "dark"]) {
         await page.emulateMedia({ colorScheme });
-        const layout = await page.locator(".speech").evaluate(bubble => {
+        const layout = await page.locator(".speech-bubble").evaluate(bubble => {
           const text = bubble.querySelector("#greeting");
           text.textContent = "Der Weg vom Bett zum Schreibtisch ist mein kürzester Arbeitsweg.";
+          bubble.dataset.line = text.textContent;
           const bounds = bubble.getBoundingClientRect();
           const content = text.getBoundingClientRect();
           const mascot = document.querySelector("#mascot").getBoundingClientRect();
           const nav = document.querySelector(".top").getBoundingClientRect();
           return { left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom,
-            textTop: content.top, textBottom: content.bottom, mascotRight: mascot.right, navBottom: nav.bottom,
+            textTop: content.top, textBottom: content.bottom, mascotBottom: mascot.bottom, navBottom: nav.bottom,
+            anchorOffset: Math.abs((bounds.left + bounds.right - mascot.left - mascot.right) / 2),
+            areaBottom: bubble.parentElement.getBoundingClientRect().bottom,
             scrollWidth: document.documentElement.scrollWidth };
         });
-        assert.ok(layout.left > layout.mascotRight && layout.right <= width && layout.top >= layout.navBottom &&
+        assert.ok(layout.anchorOffset < 1 && layout.left >= 0 && layout.right <= width &&
+          layout.top >= layout.navBottom && layout.top >= layout.mascotBottom &&
+          layout.top - layout.mascotBottom <= 6 && layout.bottom < layout.areaBottom &&
           layout.textTop > layout.top && layout.textBottom < layout.bottom && layout.scrollWidth <= width,
           "bubble fits at " + width + "px in " + colorScheme + ": " + JSON.stringify(layout));
       }
