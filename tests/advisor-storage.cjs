@@ -3,9 +3,9 @@ const { join } = require("node:path");
 const test = require("node:test");
 const { chromium, devices } = require("playwright");
 
-const site = join(__dirname, "../pages/start");
+const site = join(__dirname, "../pages");
 const origin = "https://steuertage.test";
-const prefix = "/Steuertage/start/";
+const prefix = "/Steuertage/";
 const oldKey = "steuertage-advisor-v2";
 const preferences = { "steuertage-theme": "dark", "steuertage-language": "de", unrelated: "keep me" };
 const firstQuestion = /Welche Arbeitstage/;

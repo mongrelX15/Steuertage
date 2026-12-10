@@ -15,9 +15,8 @@
   --measure: 72rem;
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) { color-scheme: dark; --bg: #10141d; --surface: #1a202c; --raised: #141b27; --ink: #f5f7fb; --muted: #bcc7d7; --line: #354156; --link: #8fd6ff; --amber: #ffc167; --blue: #70bafa; --shadow: 0 8px 26px #0003; }
+  :root { color-scheme: dark; --bg: #10141d; --surface: #1a202c; --raised: #141b27; --ink: #f5f7fb; --muted: #bcc7d7; --line: #354156; --link: #8fd6ff; --amber: #ffc167; --blue: #70bafa; --shadow: 0 8px 26px #0003; }
 }
-:root[data-theme="dark"] { color-scheme: dark; --bg: #10141d; --surface: #1a202c; --raised: #141b27; --ink: #f5f7fb; --muted: #bcc7d7; --line: #354156; --link: #8fd6ff; --amber: #ffc167; --blue: #70bafa; --shadow: 0 8px 26px #0003; }
 *, *::before, *::after { box-sizing: border-box; }
 html { scroll-behavior: smooth; scroll-padding-top: 7rem; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.65 system-ui, sans-serif; }
@@ -90,8 +89,9 @@ figcaption { padding: .75rem .4rem .3rem; color: var(--muted); }
 details { padding: .9rem 0; border-bottom: 1px solid var(--line); }
 summary { cursor: pointer; font-weight: 700; }
 #faq h2 { margin-bottom: 1rem; }
-.footer { min-height: 7rem; padding-block: 1.25rem; border-top: 1px solid var(--line); }
+.footer { flex-wrap: wrap; row-gap: .55rem; min-height: 7rem; padding-block: 1.25rem; border-top: 1px solid var(--line); }
 .footer div { gap: .7rem 1.3rem; }
+.footer-credit { flex-basis: 100%; margin: 0; font-size: .82rem; }
 .article, .advisor { max-width: 58rem; padding-block: clamp(2rem, 6vw, 5rem); }
 .article h1, .advisor h1 { font-size: clamp(2.4rem, 5.5vw, 4.3rem); }
 .docs h2 { font-size: clamp(1.35rem, 3vw, 2rem); }
@@ -139,14 +139,6 @@ summary { cursor: pointer; font-weight: 700; }
   font: inherit;
 }
 .choices form button { justify-self: start; }
-.theme-glyph {
-  display: block;
-  width: 1.05rem;
-  height: 1.05rem;
-  border: 1.5px solid currentColor;
-  border-radius: 50%;
-  background: linear-gradient(90deg, currentColor 50%, transparent 50%);
-}
 
 #advisor-progress { margin: 0 0 .6rem; color: var(--muted); }
 .question button, .advisor-controls button { min-height: 44px; }

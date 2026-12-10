@@ -3,103 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Steuertage für Home Assistant erfasst Büro- und Homeoffice-Tage.">
-  <meta name="referrer" content="no-referrer">
-  <title data-en="Documentation · Steuertage">Dokumentation · Steuertage</title>
-  <link rel="icon" href="assets/logo.png">
-  <link rel="stylesheet" href="css/site.css">
-  <script defer src="js/site.js"></script>
+  <title>Steuertage</title>
+  <script defer src="../js/legacy-redirect.js"></script>
+  <noscript><meta http-equiv="refresh" content="0;url=../documentation.html"></noscript>
 </head>
 <body>
-  <a href="#main" class="skip" data-en="Skip to content">Zum Inhalt</a>
-  <header class="top">
-<nav class="wrap nav" aria-label="Steuertage">
-    <a class="brand" href="index.html"><img src="assets/logo.png" width="36" height="36" alt=""><span class="wordmark">Steuer<span>tage</span></span></a>
-    <div class="navlinks">
-<a href="index.html" data-en="Home">Startseite</a>
-<a href="setup.html" data-en="Setup advisor">Einrichtungsberater</a>
-<a href="roadmap.html" data-en="Roadmap">Roadmap</a>
-<a href="documentation.html" aria-current="page" data-en="Documentation">Dokumentation</a>
-</div>
-    <div class="controls"><button id="theme" type="button" aria-label="Farbschema" title="Farbschema"><span class="theme-glyph" aria-hidden="true"></span></button><button id="language" type="button" lang="en">EN</button></div>
-  </nav></header>
-  <main id="main">
-<article class="wrap article docs">
-<h1  data-en="Using Steuertage">Steuertage verstehen</h1>
-<p data-en="Berta guides you through your work profile and creates a checklist you can copy. Reloading or reopening the advisor starts it from the beginning.">Berta führt dich durch dein Arbeitsprofil und erstellt eine Checkliste zum Kopieren. Beim Neuladen oder erneuten Öffnen beginnt die Beratung von vorn.</p>
-<p><a href="setup.html" data-en="Set up with Berta">Mit Berta einrichten</a></p>
-<nav class="toc" aria-label="Dokumentation">
-<a href="#installation" data-en="Installation">Installation</a>
-<a href="#people" class="" data-en="Set up people">Personen einrichten</a>
-<a href="#workplaces" class="" data-en="Workplaces and work calendar">Arbeitsstätten und Arbeitskalender</a>
-<a href="#homeoffice" class="" data-en="Home office detection">Homeoffice-Erkennung</a>
-<a href="#computers" class="" data-en="Work computers">Arbeitsrechner</a>
-<a href="#status" class="" data-en="Work status">Arbeitsstatus</a>
-<a href="#workdays" class="" data-en="Regular workdays and minimum duration">Regelmäßige Arbeitstage und Mindestdauer</a>
-<a href="#calendar" class="" data-en="Manual logging, calendar and statistics">Manuelle Erfassung, Kalender und Statistik</a>
-<a href="#export" class="" data-en="Export and backups">Export und Datensicherung</a>
-<a href="#troubleshooting" class="" data-en="When detection does not work">Wenn die Erkennung ausbleibt</a>
-<a href="#privacy" class="" data-en="Privacy">Datenschutz</a></nav>
-<section id="installation">
-<h2 data-en="Installation">Installation</h2>
-<p data-en="Search for Steuertage in the Home Assistant Marketplace (HACS) and download it. After restarting Home Assistant, add Steuertage under Settings → Devices &amp; services → Add integration.">Suche im Home Assistant Marketplace (HACS) nach Steuertage und lade es herunter. Starte Home Assistant anschließend neu und füge Steuertage unter Einstellungen → Geräte &amp; Dienste → Integration hinzufügen hinzu.</p>
-<p><a href="setup.html" data-en="Choose your detection settings with Berta">Mit Berta die passende Erkennung auswählen</a></p>
-</section>
-<section id="people">
-<h2  data-en="Set up people">Personen einrichten</h2>
-<p  data-en="Select a Home Assistant person for each profile. For automation, link a reliable location tracker, such as the Companion App. Edit existing profiles in Steuertage or in the integration options.">Wähle für jedes Profil eine Home-Assistant-Person. Verknüpfe für die Automatik einen zuverlässigen Standort-Tracker, etwa aus der Companion App. Bearbeite bestehende Profile über die Steuertage-Konfiguration oder die Integrationsoptionen.</p>
-</section>
-<section id="workplaces">
-<h2  data-en="Workplaces and work calendar">Arbeitsstätten und Arbeitskalender</h2>
-<p  data-en="Create a Home Assistant zone for each workplace and select it in the profile. Version 1.1 supports multiple zones. An optional work calendar restricts office detection to active events in the selected calendar. The person must also be in a workplace zone.">Lege in Home Assistant eine Zone pro Arbeitsstätte an. Wähle sie im Profil aus. In Version 1.1 kannst du mehrere Zonen auswählen. Ein optionaler Arbeitskalender begrenzt die Büroerkennung auf laufende Termine des gewählten Kalenders. Die Person muss dabei in einer Arbeitszone sein.</p>
-</section>
-<section id="homeoffice">
-<h2  data-en="Home office detection">Homeoffice-Erkennung</h2>
-<p  data-en="Enable home office and select the home zone. The person must be detected in that zone, and the selected work signal must meet the minimum duration. Version 1.1 supports computer reachability, reachability combined with work status, and work status alone.">Aktiviere Homeoffice und wähle die Home-Zone. Die Person muss in dieser Zone erkannt werden und das ausgewählte Arbeitssignal muss die Mindestdauer erreichen. Version 1.1 unterstützt Rechnererreichbarkeit, Rechnererreichbarkeit mit Arbeitsstatus und Arbeitsstatus allein.</p>
-</section>
-<section id="computers">
-<h2  data-en="Work computers">Arbeitsrechner</h2>
-<p  data-en="Version 1.1 supports multiple computer entities, such as Wi-Fi and Ethernet for the same computer. One reachable entity is enough. Test whether the active IP check works correctly while each computer is working and sleeping. If ICMP is blocked and the tracker state is reliable, select “Use entity state only” for that entity in the work profile.">Ab Version 1.1 können mehrere Rechner-Entitäten ausgewählt werden, etwa WLAN und LAN desselben Rechners. Eine erreichbare Entität genügt. Teste pro Entität, ob die aktive IP-Prüfung beim Arbeiten und im Standby das richtige Ergebnis liefert. Ist ICMP blockiert und meldet der Tracker den Zustand zuverlässig, wähle für diese Entität im Arbeitsprofil „Nur den Entitätszustand verwenden“.</p>
-</section>
-<section id="status">
-<h2  data-en="Work status">Arbeitsstatus</h2>
-<p  data-en="In version 1.1, use a binary signal that reliably reflects when you are working. A helper or suitable automation can provide it. With shared-use computers or a MacBook that stays reachable while asleep, work status often reflects work more accurately than reachability.">Verwende ab Version 1.1 ein binäres Signal, das tatsächliche Arbeit zuverlässig anzeigt. Ein eigener Helfer oder eine passende Automatisierung kann es liefern. Bei einem privat genutzten Rechner oder einem im Standby erreichbaren MacBook ist der Arbeitsstatus oft aussagekräftiger als die Erreichbarkeit.</p>
-</section>
-<section id="workdays">
-<h2  data-en="Regular workdays and minimum duration">Regelmäßige Arbeitstage und Mindestdauer</h2>
-<p  data-en="In version 1.1, select the weekdays for automatic detection. For varying schedules you can allow all days. Manual entries are available on every day. The default minimum is two hours and can be adapted to short work periods.">Wähle in Version 1.1 die Wochentage, an denen die Automatik laufen soll. Bei wechselnden Tagen kannst du alle Wochentage zulassen. Manuelle Einträge sind jederzeit möglich. Die Mindestdauer beträgt standardmäßig zwei Stunden und lässt sich an typische kurze Arbeitsphasen anpassen.</p>
-</section>
-<section id="calendar">
-<h2  data-en="Manual logging, calendar and statistics">Manuelle Erfassung, Kalender und Statistik</h2>
-<p  data-en="Select a day in the calendar and set its type. Use multi-select to edit several days. Returning to automatic detection restores the saved automatic classification. The monthly overview and annual reports show the recorded days.">Wähle einen Tag im Kalender und lege die Tagesart fest. Für mehrere Tage nutze die Mehrfachauswahl. Zurück zur Automatik übernimmt die automatisch gespeicherte Einstufung. Monatsübersicht und Jahresauswertung zeigen die erfassten Tage.</p>
-</section>
-<section id="export">
-<h2  data-en="Export and backups">Export und Datensicherung</h2>
-<p  data-en="Under “Data &amp; Export”, select the person and period. Download a PDF, CSV or TXT report. Administrators can manage full backups with “Backup &amp; Restore”. Version 1.1 also creates weekly local backups and retains them for four weeks.">Wähle unter „Daten &amp; Export“ die Person und den Zeitraum. Lade die Auswertung als PDF, CSV oder TXT herunter. Über „Sicherung &amp; Wiederherstellung“ können Administratoren eine Vollsicherung verwalten. Version 1.1 erstellt zusätzlich wöchentliche lokale Sicherungen mit vier Wochen Aufbewahrung.</p>
-</section>
-<section id="troubleshooting">
-<h2  data-en="When detection does not work">Wenn die Erkennung ausbleibt</h2>
-<p  data-en="In Home Assistant, first check the person’s location, then the workplace or home zone and the computer or work status. Check the minimum duration, allowed weekdays and active calendar events for office days. If a computer stays reachable after work, check sleep behaviour and tracker state, and use a reliable work status if needed.">Prüfe in Home Assistant zuerst den Standort der Person, danach die Arbeitszone beziehungsweise Home-Zone und den Rechner- oder Arbeitsstatus. Kontrolliere Mindestdauer, Wochentage und bei Bürotagen laufende Kalendertermine. Bleibt ein Rechner nach Feierabend erreichbar, teste Standby und Tracker-Zustand und verwende bei Bedarf einen zuverlässigen Arbeitsstatus.</p>
-</section>
-<section id="privacy">
-<h2  data-en="Privacy">Datenschutz</h2>
-<p data-en="The integration processes your workday data in your Home Assistant instance. The website stores your language and appearance choices locally in your browser. The setup advisor holds your answers, current step and checked items only in the memory of the open page. These details are not sent to Steuertage. Reloading or reopening the advisor discards the progress. You can clear the saved language and appearance choices in your browser’s site data settings.">Die Integration verarbeitet deine Arbeitstagsdaten in deiner Home-Assistant-Instanz. Die Website speichert Sprache und Farbschema lokal im Browser. Der Einrichtungsberater hält deine Antworten, den aktuellen Schritt und abgehakte Punkte nur im Arbeitsspeicher der geöffneten Seite. Diese Daten werden nicht an Steuertage übertragen. Beim Neuladen oder erneuten Öffnen geht der Fortschritt verloren. Die gespeicherten Einstellungen für Sprache und Farbschema kannst du über die Websitedaten deines Browsers löschen.</p>
-<p data-en="The website uses no tracking and embeds no third-party resources. It is hosted by GitHub Pages. GitHub logs visitors’ IP addresses for security. External links open the respective providers.">Die Website verwendet kein Tracking und bindet keine Ressourcen von Drittanbietern ein. Sie wird über GitHub Pages bereitgestellt. GitHub protokolliert die IP-Adressen von Besuchern zu Sicherheitszwecken. Externe Links führen zu den jeweiligen Anbietern.</p>
-<p><a href="https://docs.github.com/de/site-policy/privacy-policies/github-general-privacy-statement" data-en="GitHub privacy statement">Datenschutzerklärung von GitHub</a></p>
-</section>
-<div class="actions">
-<a href="setup.html" class="button primary" data-en="Plan your setup">Einrichtung planen</a>
-<a href="https://github.com/mongrelX15/Steuertage/issues" class="button" data-en="Get help on GitHub">Hilfe auf GitHub</a></div>
-</article>
-  </main>
-  <footer class="wrap footer">
-<a class="brand" href="index.html"><img src="assets/logo.png" width="28" height="28" alt=""><span class="wordmark">Steuer<span>tage</span></span></a>
-<div>
-<a href="https://github.com/mongrelX15/Steuertage" class="" data-en="GitHub">GitHub</a>
-<a href="https://github.com/mongrelX15/Steuertage/issues" class="" data-en="Help &amp; feedback">Hilfe &amp; Feedback</a>
-<a href="documentation.html#privacy" class="" data-en="Privacy">Datenschutz</a>
-<a href="impressum.html" data-en="Legal notice">Impressum</a>
-  </div>
-</footer>
+  <p><a id="redirect-target" href="../documentation.html">Weiter zu Steuertage / Continue to Steuertage</a></p>
 </body>
 </html>

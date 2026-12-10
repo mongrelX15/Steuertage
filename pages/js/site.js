@@ -1,7 +1,5 @@
 (() => {
   const languageButton = document.querySelector('#language');
-  const themeButton = document.querySelector('#theme');
-  const systemTheme = matchMedia('(prefers-color-scheme: dark)');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const url = new URL(location.href);
   const preference = key => {
@@ -17,16 +15,8 @@
     document.documentElement.style.setProperty('--header-height', top.offsetHeight + 'px');
   }).observe(top);
   let lang = url.searchParams.get('lang') || preference('language') || 'de';
-  const theme = preference('theme');
-  if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
 
   const label = (de, en) => lang === 'en' ? en : de;
-  const dark = () => (document.documentElement.dataset.theme || (systemTheme.matches ? 'dark' : 'light')) === 'dark';
-  function themeLabel() {
-    const next = dark() ? label('Helles Design', 'Light mode') : label('Dunkles Design', 'Dark mode');
-    themeButton.title = next;
-    themeButton.setAttribute('aria-label', next);
-  }
   function translate() {
     document.documentElement.lang = lang;
     for (const [node, german] of copy) node.textContent = label(german, node.dataset.en);
@@ -45,7 +35,6 @@
       const [path, fragment] = href.split('#');
       link.setAttribute('href', path.split('?')[0] + '?lang=' + lang + (fragment ? '#' + fragment : ''));
     }
-    themeLabel();
     document.dispatchEvent(new Event('steuertage-language'));
   }
   lang = lang === 'en' ? 'en' : 'de';
@@ -56,12 +45,6 @@
     try { history.replaceState(null, '', url.pathname + url.search + location.hash); } catch { /* File previews can restrict history. */ }
     translate();
   });
-  themeButton.addEventListener('click', () => {
-    document.documentElement.dataset.theme = dark() ? 'light' : 'dark';
-    remember('theme', document.documentElement.dataset.theme);
-    themeLabel();
-  });
-  systemTheme.addEventListener('change', themeLabel);
   window.SteuertageSite = { label, language: () => lang, motion };
   translate();
 
