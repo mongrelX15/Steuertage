@@ -79,15 +79,28 @@
   }
   const stage = document.querySelector('.hero-stage');
   if (stage) {
-    let frame;
-    addEventListener('scroll', () => {
-      if (frame || motion.matches || document.hidden) return;
-      frame = requestAnimationFrame(() => {
-        frame = null;
-        const top = stage.closest('.hero').getBoundingClientRect().top;
-        stage.style.translate = '0 ' + Math.min(Math.max(-top * .08, 0), 22) + 'px';
-      });
-    }, { passive: true });
-    motion.addEventListener('change', () => { if (motion.matches) stage.style.translate = ''; });
+    const mobile = matchMedia('(max-width: 640px), (hover: none) and (pointer: coarse)');
+    let frame = 0;
+    function update() {
+      frame = 0;
+      const top = stage.closest('.hero').getBoundingClientRect().top;
+      stage.style.translate = '0 ' + Math.min(Math.max(-top * .08, 0), 22) + 'px';
+    }
+    function onScroll() {
+      if (!frame && !document.hidden) frame = requestAnimationFrame(update);
+    }
+    function syncParallax() {
+      if (mobile.matches || motion.matches) {
+        removeEventListener('scroll', onScroll);
+        cancelAnimationFrame(frame);
+        frame = 0;
+        stage.style.translate = '';
+      } else {
+        addEventListener('scroll', onScroll, { passive: true });
+      }
+    }
+    mobile.addEventListener('change', syncParallax);
+    motion.addEventListener('change', syncParallax);
+    syncParallax();
   }
 })();

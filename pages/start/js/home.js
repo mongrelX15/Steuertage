@@ -40,6 +40,7 @@
     onSleep: () => show('sleep'),
     onWake: () => { wokeAt = performance.now(); show('wake'); },
     playful: true,
+    mobileExpressions: matchMedia('(max-width: 640px), (hover: none) and (pointer: coarse)'),
   });
   let started = false;
   host.addEventListener('berta-visibility', event => {

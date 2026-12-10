@@ -38,11 +38,12 @@
   const randomDelay = (min, max) => mix(min, max, Math.random());
 
   class SteuertageMascot {
-    constructor(host, { onSleep = () => {}, onWake = () => {}, playful = false, passive = false } = {}) {
+    constructor(host, { onSleep = () => {}, onWake = () => {}, playful = false, passive = false, mobileExpressions = null } = {}) {
       this.host = host;
       this.onSleep = onSleep;
       this.onWake = onWake;
       this.playful = playful;
+      this.mobileExpressions = mobileExpressions;
       this.passive = passive;
       this.motion = window.SteuertageSite.motion;
       this.visible = false;
@@ -161,8 +162,8 @@
     resetIdleEffects() {
       const now = performance.now();
       this.autoLogo = this.logoEnd = this.expressionEnd = null;
-      this.nextLogo = this.playful ? now + randomDelay(20000, 45000) : Infinity;
-      this.nextExpression = this.playful ? now + randomDelay(5500, 9500) : Infinity;
+      this.nextLogo = this.playful && !this.mobileExpressions?.matches ? now + randomDelay(20000, 45000) : Infinity;
+      this.nextExpression = this.playful ? now + (this.mobileExpressions?.matches ? randomDelay(4200, 6500) : randomDelay(5500, 9500)) : Infinity;
       this.nextBlink = now + 5100;
     }
 
@@ -204,17 +205,22 @@
       } else if (!this.transition) {
         if (this.expressionEnd && now >= this.expressionEnd) {
           this.expressionEnd = null;
+          if (this.mobileExpressions?.matches) this.setGaze();
           this.render(...this.desired);
         } else if (!this.expressionEnd && now >= this.nextLogo) {
           this.autoLogo = 'entering';
           this.render('clock', this.desired[1]);
         } else if (!this.expressionEnd && now >= this.nextExpression) {
-          const choices = expressions.filter(mood => mood !== this.lastExpression);
+          const moods = this.mobileExpressions?.matches ? ['wink', 'smile', 'curious', 'content'] : expressions;
+          const choices = moods.filter(mood => mood !== this.lastExpression);
           const mood = choices[Math.floor(Math.random() * choices.length)];
           this.lastExpression = mood;
           this.nextExpression = now + randomDelay(6500, 12000);
           this.expressionEnd = now + (mood === 'wink' || mood === 'content' ? 850 : 1500);
           this.render(mood, this.desired[1]);
+          if (this.mobileExpressions?.matches && mood === 'curious') {
+            this.setGaze(randomDelay(.16, .28) * (Math.random() < .5 ? -1 : 1), -.07);
+          }
         } else if (!this.expressionEnd && now >= this.nextBlink) {
           this.nextBlink = now + randomDelay(5100, 7500);
           this.expressionEnd = now + 255;
