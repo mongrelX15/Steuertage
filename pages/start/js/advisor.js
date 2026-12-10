@@ -1,7 +1,6 @@
 (() => {
   const { label: tr } = window.SteuertageSite;
   const { durationLimits, formatChecklist, weekdays, flow, options, normalize, revise, complete, durationLabel, recommendation } = window.SteuertageAdvisorRules;
-  const key = 'steuertage-advisor-v2';
   const $ = id => document.getElementById(id);
   const box = $('question');
   const feedback = $('feedback');
@@ -9,21 +8,13 @@
   const mascot = new SteuertageMascot($('mascot'));
   const language = () => document.documentElement.lang === 'en' ? 'en' : 'de';
   const pair = text => tr(...text);
-  let saved;
-  try { saved = JSON.parse(localStorage.getItem(key)); } catch { /* Start in memory. */ }
-  let answers = normalize(saved?.answers);
-  let current = saved?.current || 'mode';
-  let checked = Array.isArray(saved?.checked) ? new Set(saved.checked) : new Set();
-  let temporaryStorage = false;
-  let ignorePointerUntil = 0;
+  // Remove the previous version's progress without reading it or setting a migration flag.
+  try { localStorage.removeItem('steuertage-advisor-v2'); } catch { /* Browser storage can be blocked. */ }
 
-  function persist() {
-    try { localStorage.setItem(key, JSON.stringify({ answers, current, checked: [...checked] })); }
-    catch {
-      temporaryStorage = true;
-      $('advisor-storage').textContent = tr('Dieser Browser speichert den Fortschritt nicht dauerhaft.', 'This browser cannot save progress permanently.');
-    }
-  }
+  let answers = normalize();
+  let current = 'mode';
+  const checked = new Set();
+  let ignorePointerUntil = 0;
 
   function el(tag, text, attrs = {}) {
     const node = document.createElement(tag);
@@ -40,7 +31,6 @@
     if (JSON.stringify(answers[id]) !== JSON.stringify(value)) checked.clear();
     answers = revise(answers, id, value);
     feedback.textContent = '';
-    persist();
   }
 
   function showDuration() {
@@ -144,7 +134,6 @@
       input.addEventListener('change', () => {
         if (input.checked) checked.add(step.id);
         else checked.delete(step.id);
-        persist();
         updateCount();
       });
       const label = el('label');
@@ -178,8 +167,6 @@
     if (firstUnanswered !== -1) index = Math.min(index, firstUnanswered);
     const question = path[index];
     current = question?.id || 'done';
-    persist();
-    if (temporaryStorage) $('advisor-storage').textContent = tr('Dieser Browser speichert den Fortschritt nicht dauerhaft.', 'This browser cannot save progress permanently.');
     updateNavigation(index, path.length);
     const heading = el('h2', question ? pair(question.title) : tr('Deine Einrichtungscheckliste', 'Your setup checklist'),
       { id: 'advisor-title', tabindex: '-1' });
@@ -210,12 +197,17 @@
     current = path[Math.max(0, index - 1)].id;
     render(true);
   });
-  $('reset').addEventListener('click', () => {
+  function reset(focus) {
     answers = normalize();
     checked.clear();
     current = 'mode';
     feedback.textContent = '';
-    render(true);
+    ignorePointerUntil = 0;
+    render(focus);
+  }
+  $('reset').addEventListener('click', () => reset(true));
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) reset(false);
   });
   $('mascot').addEventListener('click', () => mascot.react('wink'));
   document.addEventListener('steuertage-language', () => render());

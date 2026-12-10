@@ -248,6 +248,9 @@ summary { cursor: pointer; font-weight: 700; }
   #detection { grid-template-columns: minmax(0, 1.15fr) minmax(0, .9fr); }
   #detection .ping-demo { grid-column: 1; grid-row: 1; }
   #detection .product-copy { grid-column: 2; grid-row: 1; }
+  #export { grid-template-columns: minmax(0, 1.15fr) minmax(0, .9fr); }
+  #export .export-demo { grid-column: 1; grid-row: 1; }
+  #export .product-copy { grid-column: 2; grid-row: 1; }
 }
 .privacy-icon {
   display: block; width: 2.25rem; height: 2.25rem; margin-bottom: .7rem;
