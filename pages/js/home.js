@@ -30,8 +30,6 @@
     ['Manchmal frage ich mich, wer hier eigentlich wen verwaltet.', 'Sometimes I wonder who’s managing whom.'],
     ['Kaffee zählt leider nicht als Arbeitszeit.', 'Sadly, coffee doesn’t count as work.'],
     ['Ich bin übrigens auch ohne WLAN ziemlich niedlich.', 'I’m pretty cute even without Wi-Fi, by the way.'],
-  ];
-  const jokes = [
     ['Ich zähle Tage. Andere zählen Schafe.', 'I count days. Other people count sheep.'],
     ['Ich hätte auch einfach eine Wetter-App werden können.', 'I could’ve just become a weather app.'],
     ['Mein Arbeitsweg beträgt ungefähr drei Pixel.', 'My commute is about three pixels long.'],
@@ -45,13 +43,16 @@
     ['Der Weg vom Bett zum Schreibtisch ist mein kürzester Arbeitsweg.', 'The bed-to-desk trip is my shortest commute.'],
   ];
   let message = messages.greeting;
+  const commentBag = [];
   let previousComment;
   let rotation;
   let intro;
   let writing;
+  let textFade;
   let visible = false;
   function show(text, animate = true) {
     clearTimeout(writing);
+    textFade?.cancel();
     message = text;
     const value = label(...message);
     accessible.textContent = value;
@@ -63,6 +64,7 @@
     const letters = Array.from(value);
     speech.textContent = '';
     speech.classList.add('is-typing');
+    textFade = speech.animate([{ opacity: .5 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
     let index = 0;
     function write() {
       const char = letters[index++];
@@ -72,16 +74,37 @@
     }
     write();
   }
+  function nextComment() {
+    if (!commentBag.length) {
+      commentBag.push(...comments);
+      for (let index = commentBag.length - 1; index > 0; index--) {
+        const other = Math.floor(Math.random() * (index + 1));
+        [commentBag[index], commentBag[other]] = [commentBag[other], commentBag[index]];
+      }
+      const last = commentBag.length - 1;
+      if (commentBag[last] === previousComment) {
+        const other = Math.floor(Math.random() * last);
+        [commentBag[last], commentBag[other]] = [commentBag[other], commentBag[last]];
+      }
+    }
+    previousComment = commentBag.pop();
+    return previousComment;
+  }
+
+  function displayTime() {
+    const length = Array.from(label(...message)).length;
+    // Allow time for typing and reading, scaled to the length of the displayed translation.
+    return Math.max(8, Math.min(15, Math.round(5.4 + length * .16))) * 1000;
+  }
+
   function scheduleComment() {
     clearTimeout(rotation);
     if (!visible || motion.matches || document.hidden || mascot.sleeping) return;
     rotation = setTimeout(() => {
       if (!visible || motion.matches || document.hidden || mascot.sleeping) return;
-      const pool = (Math.random() < .3 ? jokes : comments).filter(text => text !== previousComment);
-      previousComment = pool[Math.floor(Math.random() * pool.length)];
-      show(previousComment);
+      show(nextComment());
       scheduleComment();
-    }, 5000 + Math.random() * 5000);
+    }, displayTime());
   }
 
   let wokeAt = -Infinity;
@@ -132,5 +155,12 @@
     }
     scheduleComment();
   });
-  document.addEventListener('steuertage-language', () => show(message, false));
+  document.addEventListener('steuertage-language', () => {
+    show(message, false);
+    scheduleComment();
+  });
+  motion.addEventListener('change', () => {
+    if (motion.matches) show(message, false);
+    scheduleComment();
+  });
 })();
