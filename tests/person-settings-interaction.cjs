@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const vm = require("node:vm");
 const lightSnapshots = require("./light-contrast-baseline.json");
 const { chromium, webkit } = require("playwright");
 
@@ -92,8 +93,20 @@ async function testEditor(browser, mobile) {
         const hass = panel._hass;
         const calendar = hass.states["calendar.profile"];
         const attributes = { ...calendar.attributes };
-        if (statusOnly) attributes.worklog_computer_reachability = { method: "icmp", status: "unreachable" };
-        else attributes.worklog_threshold_hours++;
+        if (statusOnly) {
+          const live = record("sensor.renamed_diagnostics", "Live diagnostics", {
+            worklog_entry_id: attributes.worklog_entry_id,
+            worklog_live_diagnostics: { worklog_computer_reachability: { method: "icmp", status: "unreachable" } },
+          });
+          panel.hass = { ...hass, states: { ...hass.states, [live.entity_id]: live } };
+          const merged = panel._calendarEntities().find(item => item.entity_id === calendar.entity_id);
+          if (merged.attributes.worklog_computer_reachability?.status !== "unreachable" ||
+              panel._hass.states[calendar.entity_id] !== calendar) {
+            throw Error("Live diagnostics must reach the panel without changing the calendar entity");
+          }
+          return;
+        }
+        attributes.worklog_threshold_hours++;
         panel.hass = { ...hass, states: { ...hass.states, [calendar.entity_id]: {
           ...calendar, attributes,
         } } };
@@ -101,6 +114,50 @@ async function testEditor(browser, mobile) {
     });
 
     const act = locator => mobile ? locator.tap() : locator.click();
+    await page.evaluate(() => {
+      const { panel } = window.fixture;
+      const hass = panel._hass;
+      const device = "device_tracker.wifi";
+      const sensor = "sensor.timeline_diagnostics";
+      const date = "2026-11-27";
+      const now = date + "T12:00:00Z";
+      panel.hass = { ...hass, states: { ...hass.states, [sensor]: {
+        entity_id: sensor, state: date, attributes: {
+          worklog_entry_id: "test",
+          worklog_live_diagnostics: {
+            worklog_computer_reachability: {
+              method: "icmp", status: "reachable", timeline: {
+                start: date + "T00:00:00Z", end: "2026-11-28T00:00:00Z", now, duration_seconds: 900,
+                entities: [device], sources: { [device]: [["reachable", date + "T11:45:00Z", now, true]] },
+              },
+            },
+            worklog_detection_progress: {
+              date, threshold: 7200, home: { active: true, valid: true, seconds: 900, remaining: 6300 },
+            },
+          },
+        },
+      } } };
+    });
+    const detection = page.locator("[data-detection-calendar='calendar.profile']");
+    const timeline = detection.locator("[data-timeline-calendar]");
+    const progressBar = detection.getByRole("progressbar");
+    await act(timeline.locator("summary"));
+    assert.equal(await progressBar.getAttribute("aria-valuenow"), "900");
+    for (const mode of ["day", "auto"]) {
+      const button = timeline.locator(`[data-timeline-mode="${mode}"]`);
+      await act(button);
+      assert.equal(await timeline.count(), 1, "The timeline must survive switching time ranges");
+      assert.equal(await button.getAttribute("aria-pressed"), "true");
+      assert.equal(await progressBar.getAttribute("aria-valuenow"), "900");
+    }
+    await page.evaluate(() => {
+      const { panel } = window.fixture;
+      const hass = panel._hass;
+      const states = { ...hass.states };
+      delete states["sensor.timeline_diagnostics"];
+      panel.hass = { ...hass, states };
+    });
+
     const dialog = page.locator("[data-person-settings-dialog]");
     const popup = dialog.locator("[data-settings-options]");
     const search = popup.locator("input");
@@ -423,13 +480,13 @@ async function testEditor(browser, mobile) {
       const panel = page.locator("steuertage-panel");
       for (const width of [320, 390, 600]) {
         await page.setViewportSize({ width, height: 760 });
-        for (const development of [false, true]) {
-          const layout = await panel.evaluate((node, development) => {
-            node.panel = { ...node._panel, config: { ...node._panel.config, development } };
+        for (const previewVersion of [false, true]) {
+          const layout = await panel.evaluate((node, previewVersion) => {
+            node.panel = { ...node._panel, config: { ...node._panel.config, version: previewVersion ? "1.1.2-beta.1" : "1.1.2" } };
             const header = node.shadowRoot.querySelector(".top");
             const menu = header.querySelector("ha-menu-button").shadowRoot.querySelector("button");
             const logo = header.querySelector(".app-mark");
-            if (innerWidth === 390 && development) {
+            if (innerWidth === 390 && previewVersion) {
               const legacy = document.createElement("style");
               legacy.textContent = ".page .top { gap: 8px; } .page .top ha-menu-button { display: inline-block; flex: 0 0 36px; width: 36px; height: 36px; --ha-icon-button-size: 48px; }";
               header.getRootNode().append(legacy);
@@ -448,15 +505,15 @@ async function testEditor(browser, mobile) {
               fits: header.scrollWidth <= header.clientWidth &&
                 boxes.every((box, index) => !index || box.left >= boxes[index - 1].right - 1),
             };
-          }, development);
-          assert.equal(layout.count, development ? 5 : 4);
+          }, previewVersion);
+          assert.equal(layout.count, previewVersion ? 5 : 4);
           assert.ok(layout.logo >= 44 && layout.logo <= 48);
           assert.ok(layout.gap >= 10 && layout.titleGap >= 10, JSON.stringify(layout));
-          assert.ok(layout.centered && layout.fits, JSON.stringify({ width, development, layout }));
+          assert.ok(layout.centered && layout.fits, JSON.stringify({ width, previewVersion, layout }));
         }
       }
       await panel.evaluate(node => {
-        node.panel = { ...node._panel, config: { ...node._panel.config, development: false } };
+        node.panel = { ...node._panel, config: { ...node._panel.config, version: "1.1.2" } };
       });
       await page.setViewportSize({ width: 390, height: 760 });
     };
@@ -467,6 +524,16 @@ async function testEditor(browser, mobile) {
         return [style.backgroundColor, style.backgroundImage];
       }));
       const transparent = [["rgba(0, 0, 0, 0)", "none"]];
+      const calendar = page.locator(".calendar-view");
+      const cardBackground = await sample(calendar);
+      for (const selector of [".top", ".tabs"]) {
+        const surface = page.locator(selector);
+        assert.deepEqual(await sample(surface), cardBackground);
+        assert.equal(await surface.evaluate(node => {
+          const style = getComputedStyle(node);
+          return style.backdropFilter || style.webkitBackdropFilter;
+        }), "blur(12px)");
+      }
       const monthly = page.locator(".calendar-month-stats");
       assert.deepEqual(await monthly.evaluate(node => {
         const style = getComputedStyle(node);
@@ -519,12 +586,12 @@ async function testEditor(browser, mobile) {
         assert.equal(await page.locator(".top .brand-meta").isVisible(), !mobile);
         return page.locator("steuertage-panel").evaluate(async panel => {
         // Compare settled colors rather than an arbitrary frame of the button transition.
-        const button = panel.shadowRoot.querySelector(".appearance-options button[aria-pressed='true']");
+        const button = panel.shadowRoot.querySelector(".appearance-settings .appearance-options button[aria-pressed='true']");
         getComputedStyle(button).borderTopColor;
         await Promise.allSettled(button.getAnimations().map(animation => animation.finished));
         return [".top", ".top h1", ".tabs", ".tabs button.active", ".person-tab[aria-pressed='true']",
           ".config-view", ".config-view .eyebrow", ".config-card", ".config-card h3",
-          ".appearance-settings", ".appearance-options button[aria-pressed='true']", ".app-disclaimer",
+          ".appearance-settings", ".appearance-settings .appearance-options button[aria-pressed='true']", ".app-disclaimer",
           "[data-config-info-dialog]"].map(selector => {
           const node = panel.shadowRoot.querySelector(selector);
           if (!node) return null;
@@ -536,9 +603,9 @@ async function testEditor(browser, mobile) {
       await checkMobileHeader();
       const lightBaseline = { high: await sampleLight() };
       const high = await surfaces();
-      assert.equal(new Set(high).size, high.length);
-      const channels = color => color.match(/[0-9.]+/g).map(Number);
-      assert.ok(channels(high[0])[2] > channels(high[0])[0], "Header retains its blue tint");
+      assert.equal(high[0], high[2]);
+      assert.equal(high[1], high[2]);
+      assert.notEqual(high[2], high[3]);
       for (const [control, layer] of [[".top h1", ".top"], [".tabs button:not(.active)", ".tabs"], [".config-card h3", ".config-card"]]) {
         const ratio = await assertReadable(page.locator(control).first(), layer);
         assert.ok(ratio >= 4.5, `${control} on ${pageColor}: ${ratio}`);
@@ -556,8 +623,18 @@ async function testEditor(browser, mobile) {
       const key = [browser.browserType().name(), mobile, pageColor].join("/");
       // The contrast control itself is intentionally redesigned. Keep every other sample exact.
       for (const [level, colors] of Object.entries(lightBaseline)) {
-        const outsideControl = values => values.filter((_, index) => index !== 10);
-        assert.deepEqual(outsideControl(colors), outsideControl(lightSnapshots[key][level]), "Light mode changed: " + key);
+        // Header ink and backgrounds follow the card. Keep their borders and all other samples exact.
+        const unchanged = values => values.map((value, index) =>
+          index === 10 ? null : [0, 2].includes(index) ? value[3] : value);
+        assert.deepEqual(unchanged(colors), unchanged(lightSnapshots[key][level]), "Light mode changed: " + key);
+        for (const selector of [".top", ".tabs"]) {
+          const surface = await page.locator(selector).evaluate(node => {
+            const style = getComputedStyle(node);
+            return [style.backdropFilter || style.webkitBackdropFilter, style.backgroundImage];
+          });
+          assert.equal(surface[0], "blur(12px)");
+          assert.equal(surface[1], "none");
+        }
       }
       assert.notDeepEqual(high, standard);
       await changeMode("high");
@@ -596,8 +673,10 @@ async function testEditor(browser, mobile) {
     const rgbChannels = color => color.match(/[0-9.]+/g).map(Number);
     await selectContrast("standard");
     const standardGlass = await darkPalette();
+    await checkCalendarSurfaces(false);
     await selectContrast("enhanced");
     const enhancedGlass = await darkPalette();
+    await checkCalendarSurfaces(false);
     assert.deepEqual(enhancedGlass.backgrounds, standardGlass.backgrounds);
     assert.equal(enhancedGlass.border, standardGlass.border);
     const accent = rgbChannels(standardGlass.heading);
@@ -606,6 +685,52 @@ async function testEditor(browser, mobile) {
     await selectContrast("high");
     const highGlass = await darkPalette();
     await checkCalendarSurfaces();
+    await act(page.locator("[data-tab='calendar']"));
+    const monthSummary = page.locator(".mobile-month-summary");
+    const monthDetails = page.locator(".calendar-month-stats");
+    assert.equal(await monthSummary.isVisible(), mobile);
+    assert.equal(await monthDetails.isVisible(), !mobile);
+    const avatar = page.locator(".calendar-header-avatar");
+    assert.equal((await avatar.boundingBox()).width, mobile ? 40 : 52);
+    if (mobile) {
+      const chevronCenter = () => monthSummary.evaluate(summary => {
+        const row = summary.getBoundingClientRect();
+        const arrow = summary.querySelector(".mobile-month-chevron").getBoundingClientRect();
+        return Math.abs(arrow.top + arrow.height / 2 - row.top - row.height / 2);
+      });
+      assert.ok(await chevronCenter() < 1);
+      const grid = page.locator(".calendar-view .grid");
+      const day = grid.locator("[data-date]").first();
+      const bounds = node => node.evaluate(element => {
+        const { top, width, height } = element.getBoundingClientRect();
+        return { top: top + element.getRootNode().host.scrollTop, width, height };
+      });
+      const collapsed = await bounds(grid);
+      const daySize = (await bounds(day)).height;
+      assert.match(await monthSummary.textContent(), /workdays?.*vacation days?/);
+      await act(monthSummary);
+      assert.equal(await monthSummary.getAttribute("aria-expanded"), "true");
+      assert.equal(await monthDetails.isVisible(), true);
+      assert.ok(await chevronCenter() < 1);
+      const gain = (await bounds(grid)).top - collapsed.top;
+      assert.ok(gain > 0, "The collapsed summary must bring the grid up");
+      console.log("Mobile calendar collapse saves", Math.round(gain), "CSS px");
+      assert.equal((await bounds(day)).height, daySize);
+      await act(page.locator("[data-action='next']"));
+      await refresh();
+      assert.equal(await monthSummary.getAttribute("aria-expanded"), "true");
+      const multi = page.locator("[data-action='mobile-multi-select']");
+      const controls = await Promise.all([multi, page.locator("[data-action='undo']"),
+        page.locator("[data-action='redo']")].map(bounds));
+      assert.ok(controls.every(rect => rect.height >= 44 && rect.width >= 44 &&
+        Math.abs(rect.top - controls[0].top) <= 1));
+      await act(multi);
+      assert.equal(await multi.getAttribute("aria-pressed"), "true");
+      await act(multi);
+      await act(monthSummary);
+      assert.equal(await monthDetails.isVisible(), false);
+    }
+    await act(page.locator("[data-tab='config']"));
     const appearanceHelp = page.locator(".appearance-help");
     assert.match(await appearanceHelp.textContent(), /you can keep the Standard mode enabled/);
     for (const [language, phrase] of [["de", /kannst du den Standard-Modus beibehalten/], ["en", /you can keep the Standard mode enabled/]]) {
@@ -686,7 +811,7 @@ async function testEditor(browser, mobile) {
     await act(mode("standard"));
     await page.waitForFunction(() => window.fixture.contrast === "standard");
     assert.deepEqual(await appearance(), ["", "transparent"]);
-    const slider = page.locator(".appearance-options");
+    const slider = page.locator(".appearance-settings .appearance-options");
     const sliderBox = await slider.boundingBox();
     assert.equal(await slider.locator("button").count(), 3);
     const segmentWidths = await slider.locator("button").evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().width));
@@ -723,6 +848,14 @@ async function testEditor(browser, mobile) {
     assert.ok((await logo.boundingBox()).width >= (mobile ? 44 : 60));
     await act(page.locator("[data-action='config-info']"));
     const detectionInfo = page.locator("[data-config-info-dialog]");
+    const website = detectionInfo.locator('a[href="https://mongrelx15.github.io/Steuertage/"]');
+    const setup = page.locator('a[href="https://mongrelx15.github.io/Steuertage/setup.html"]');
+    assert.equal(await website.isVisible(), true);
+    assert.equal(await setup.isVisible(), true);
+    for (const link of [website, setup]) {
+      assert.equal(await link.getAttribute("target"), "_blank");
+      assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
+    }
     assert.equal(await detectionInfo.locator(".explanation-card li").count(), 7);
     assert.match(await detectionInfo.locator(".explanation-card").textContent(), /Regular workdays.*Manual entry/);
     await act(detectionInfo.locator("[data-action='config-info-close']"));
@@ -733,6 +866,9 @@ async function testEditor(browser, mobile) {
       const hass = panel._hass;
       const source = hass.states["calendar.profile"];
       fixture.exportSubscriptions = [];
+      const send = hass.connection.sendMessagePromise;
+      hass.connection.sendMessagePromise = request => request.type === "steuertage/historical_office_sites"
+        ? Promise.resolve({ sites: [], deletions: [] }) : send(request);
       panel._exportKey = "";
       hass.connection.subscribeMessage = async (receive, request) => {
         fixture.exportSubscriptions.push({ receive, person: request.entity_id });
@@ -751,9 +887,21 @@ async function testEditor(browser, mobile) {
     const exportSubscriptionCount = count => page.waitForFunction(count =>
       window.fixture.exportSubscriptions.length >= count, count);
     await exportSubscriptionCount(1);
+    await page.evaluate(() => {
+      const { panel, exportSubscriptions } = window.fixture;
+      exportSubscriptions[0].receive({ events: [{ start: panel._exportFrom, summary: "Arbeitsstätte" }] });
+    });
     const originalStats = await exportStats.elementHandle();
+    assert.equal(await exportValues.first().textContent(), "1");
+    const reportPosition = await exportStats.evaluate(node => node.getBoundingClientRect().top);
     await act(exportPerson("second"));
     await exportSubscriptionCount(2);
+    assert.equal(await exportValues.first().textContent(), "1", "A pending person must not blank the visible report");
+    assert.equal(await exportPerson("second").getAttribute("aria-busy"), "true");
+    assert.equal(await exportStats.evaluate(node => node.getBoundingClientRect().top), reportPosition);
+    assert.equal(await exportStats.evaluate(node => node.getAnimations({ subtree: true }).length), 0);
+    assert.equal(await exportPerson("profile").getAttribute("aria-pressed"), "true");
+    assert.equal(await exportDownload.isDisabled(), true);
     await act(exportPerson("profile"));
     await exportSubscriptionCount(3);
     await page.evaluate(() => {
@@ -764,7 +912,7 @@ async function testEditor(browser, mobile) {
       send(0, "Urlaub");
       send(1, "Urlaub");
     });
-    assert.equal(await exportValues.first().textContent(), "–");
+    assert.equal(await exportValues.first().textContent(), "1");
     assert.equal(await exportDownload.isDisabled(), true);
     assert.equal(await exportStats.evaluate((node, previous) => node === previous, originalStats), true);
     await page.evaluate(() => {
@@ -773,45 +921,696 @@ async function testEditor(browser, mobile) {
     });
     assert.equal(await exportValues.first().textContent(), "1");
     assert.equal(await exportDownload.isEnabled(), true);
-    await act(page.locator("[data-tab='config']"));
-    const berta = logo.locator("[data-berta-face] svg");
-    const size = async () => logo.evaluate(node => [node.offsetWidth, node.offsetHeight]);
-    const originalSize = await size();
-    await page.clock.install();
-    await act(logo);
-    assert.equal(await berta.count(), 1);
-    await page.clock.runFor(800);
-    assert.match(await berta.locator("[data-face] path").first().getAttribute("d"), /^M108 118/);
-    await act(logo);
-    await act(page.locator("[data-tab='calendar']"));
-    assert.equal(await berta.count(), 1);
-    assert.deepEqual(await size(), originalSize);
-    await page.clock.runFor(10000);
-    assert.equal(await berta.count(), 0);
-    assert.deepEqual(await size(), originalSize);
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await act(logo);
-    assert.match(await berta.locator("[data-face] path").first().getAttribute("d"), /^M108 118/);
-    await page.clock.fastForward(10000);
-    assert.equal(await berta.count(), 0);
-    await act(logo);
+    await act(exportPerson("second"));
+    await exportSubscriptionCount(4);
     await page.evaluate(() => {
-      const { panel } = window.fixture;
-      const face = panel.shadowRoot.querySelector("[data-berta-face]");
-      panel.remove();
-      if (face.childElementCount) throw Error("Berta was not cleaned up on disconnect");
+      const { exportSubscriptions } = window.fixture;
+      exportSubscriptions[3].receive({ events: [] });
     });
+    await page.waitForFunction(() => window.fixture.panel._calendarEntityId === "calendar.second");
+    assert.equal(await exportValues.first().textContent(), "0");
+    assert.equal(await exportDownload.isEnabled(), true);
+    const download = page.waitForEvent("download");
+    await act(exportDownload);
+    assert.match((await download).suggestedFilename(), /^steuertage-Second-/);
+    await act(page.locator("[data-tab='config']"));
+    const panel = page.locator("steuertage-panel");
+    const bertaButton = page.locator("[data-action='berta']");
+    const face = bertaButton.locator("[data-berta-face] svg");
+    const speech = page.locator("[data-berta-speech]");
+    assert.equal(await page.locator(".top img").count(), 1);
+    const checkScrollPause = async () => {
+      await page.waitForFunction(() => window.fixture.panel._berta.blinkTimer?.remaining > 0);
+      await panel.evaluate(node => {
+        window.fixture.scrollBerta = node._berta;
+        node.shadowRoot.querySelector(".app-disclaimer").scrollIntoView({ block: "end" });
+      });
+      await page.waitForFunction(() => window.fixture.panel._berta.pausedAt !== null);
+      const snapshot = () => panel.evaluate(node => {
+        const { target, coords, angle, cycleTimer, blinkTimer, frame, gazeFrame } = node._berta;
+        return { target, coords, angle, cycle: cycleTimer?.remaining, idle: blinkTimer?.remaining,
+          suspended: cycleTimer?.id === null && blinkTimer?.id === null && frame === null && gazeFrame === null };
+      });
+      const paused = await snapshot();
+      assert.notEqual(paused.target, "clock");
+      assert.equal(paused.suspended, true);
+      assert.ok(paused.cycle > 0 && paused.idle > 0);
+      await page.clock.runFor(9500);
+      assert.deepEqual(await snapshot(), paused);
+      await bertaButton.scrollIntoViewIfNeeded();
+      await page.waitForFunction(() => window.fixture.panel._berta.pausedAt === null);
+      assert.equal(await face.count(), 1);
+      const resumed = await panel.evaluate(node => ({
+        same: node._berta === window.fixture.scrollBerta,
+        cycle: node._berta.cycleTimer?.remaining,
+        idle: node._berta.blinkTimer?.remaining,
+      }));
+      assert.deepEqual(resumed, { same: true, cycle: paused.cycle, idle: paused.idle });
+    };
+    if (mobile) {
+      await bertaButton.scrollIntoViewIfNeeded();
+      await page.clock.install();
+      await page.evaluate(() => { Math.random = () => .5; });
+      const reopen = () => panel.evaluate(node => {
+        const parent = node.parentElement;
+        const old = node._berta;
+        node.remove();
+        assertBertaStopped(old);
+        parent.append(node);
+
+        function assertBertaStopped(berta) {
+          if (!berta.listeners.signal.aborted || berta.overlay.childElementCount ||
+              [berta.cycleTimer, berta.blinkTimer, berta.lookTimer, berta.frame, berta.gazeFrame].some(id => id !== null)) {
+            throw Error("Mobile Berta was not cleaned up on disconnect");
+          }
+        }
+      });
+      const layout = () => Promise.all([".top", ".tabs", ".app-mark", ".top-action"].map(selector =>
+        page.locator(selector).boundingBox()));
+      const expectSilent = async () => {
+        assert.equal(await speech.textContent(), "");
+        assert.equal(await speech.isVisible(), false);
+        assert.equal(await panel.evaluate(node => node._berta.ambientSpeechTimer), null);
+      };
+
+      for (const [width, height, darkMode] of [[390, 844, false], [412, 915, true]]) {
+        await page.setViewportSize({ width, height });
+        await panel.evaluate((node, darkMode) => {
+          node.hass = { ...node._hass, themes: { ...node._hass.themes, darkMode } };
+        }, darkMode);
+        await reopen();
+        await page.waitForFunction(() => window.fixture.panel._berta?.visible);
+        const before = await layout();
+        assert.equal(await face.count(), 0);
+        await page.clock.runFor(4500);
+        assert.equal(await face.count(), 0);
+        if (darkMode) {
+          await bertaButton.tap();
+          assert.equal(await face.count(), 1);
+          assert.equal(await panel.evaluate(node => node._berta.target), "wink");
+        } else {
+          await page.clock.runFor(4400);
+          assert.equal(await face.count(), 1);
+          assert.ok(await panel.evaluate(node => node._berta.angle > 0));
+        }
+        await page.clock.runFor(2350);
+        await bertaButton.tap();
+        assert.equal(await face.count(), 1);
+        assert.equal(await bertaButton.evaluate(node => getComputedStyle(node).outlineStyle), "none");
+        await expectSilent();
+        assert.deepEqual(await layout(), before);
+      }
+
+      // Touch devices keep their autonomous gaze but ignore pointer tracking.
+      await page.clock.runFor(2300);
+      await panel.dispatchEvent("pointermove", { pointerType: "mouse", clientX: 10, clientY: 400 });
+      assert.equal(await panel.evaluate(node => node._berta.targetX), 0);
+      await page.evaluate(() => { Math.random = () => .8; });
+      await page.clock.runFor(5300);
+      assert.ok(await panel.evaluate(node => Math.abs(node._berta.gazeX) > .05));
+      await page.evaluate(() => { Math.random = () => .5; });
+      await page.clock.runFor(1800);
+      assert.equal(await panel.evaluate(node => node._berta.target), "smile");
+      await checkScrollPause();
+      await checkScrollPause();
+      await page.clock.fastForward(245000);
+      await page.clock.runFor(2300);
+      assert.equal(await face.count(), 0);
+      await page.clock.runFor(3200);
+      assert.equal(await face.count(), 0);
+      await page.clock.runFor(3400);
+      assert.equal(await face.count(), 1);
+      await expectSilent();
+
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.waitForFunction(() => window.fixture.panel._berta.motion.matches);
+      await page.clock.runFor(80);
+      await bertaButton.tap();
+      assert.equal(await face.count(), 0);
+      await expectSilent();
+      await page.clock.runFor(13000);
+      assert.equal(await face.count(), 0);
+      await reopen();
+      assert.equal(await face.count(), 0);
+      return;
+    }
+    const setPreviewVersion = previewVersion => panel.evaluate((node, previewVersion) => {
+      node.panel = { ...node._panel, config: { ...node._panel.config, version: previewVersion ? "1.1.2-beta.1" : "1.1.2" } };
+    }, previewVersion);
+    await setPreviewVersion(true);
+    assert.equal(await page.locator(".top .header-badge").textContent(), "BETA");
+    await bertaButton.scrollIntoViewIfNeeded();
+    for (const width of [651, 820, 1120]) {
+      await page.setViewportSize({ width, height: 900 });
+      const boxes = await panel.evaluate(node => {
+        const box = selector => node.shadowRoot.querySelector(selector).getBoundingClientRect().toJSON();
+        return [".top", ".brand h1", ".brand p", ".top-action", ".header-badge", ".berta-speech-slot", ".app-mark"].map(box);
+      });
+      const [header, title, subtitle, info, badge, speechSlot, mark] = boxes;
+      const center = box => box.y + box.height / 2;
+      assert.ok(title.right <= info.left && info.left - title.right <= 16 &&
+        info.right <= badge.left && badge.right <= speechSlot.left &&
+        speechSlot.right <= mark.left && header.right - mark.right <= 20, JSON.stringify(boxes));
+      assert.ok(Math.abs(center(title) - center(info)) < 1 && Math.abs(center(title) - center(badge)) < 1,
+        JSON.stringify(boxes));
+      assert.ok(subtitle.top >= title.bottom);
+      assert.ok(mark.width >= 60);
+    }
+
+    const infoButton = page.locator("[data-action='config-info']");
+    for (const darkMode of [false, true]) {
+      await panel.evaluate((node, darkMode) => {
+        node.hass = { ...node._hass, themes: { ...node._hass.themes, darkMode } };
+      }, darkMode);
+      await bertaButton.evaluate(node => node.blur());
+      await bertaButton.hover();
+      const visual = await bertaButton.evaluate(node => {
+        const style = getComputedStyle(node);
+        return [style.outlineStyle, style.borderTopWidth, style.backgroundColor, style.boxShadow];
+      });
+      assert.deepEqual(visual, ["none", "0px", "rgba(0, 0, 0, 0)", "none"]);
+      await infoButton.hover();
+      assert.equal(await infoButton.evaluate(node => getComputedStyle(node).outlineStyle), "solid");
+      await infoButton.focus();
+      await page.keyboard.press("Tab");
+      assert.equal(await bertaButton.evaluate(node => node.matches(":focus-visible")), true);
+      assert.deepEqual(await bertaButton.evaluate(node => {
+        const style = getComputedStyle(node);
+        return [style.outlineStyle, style.outlineWidth, style.outlineOffset];
+      }), ["solid", "2px", "-2px"]);
+    }
+    await panel.evaluate((node, themes) => { node.hass = { ...node._hass, themes }; }, originalTheme);
+    await infoButton.click();
+    assert.equal(await page.locator("[data-config-info-dialog]").isVisible(), true);
+    await page.keyboard.press("Escape");
+    await page.locator("[data-config-info-dialog]").waitFor({ state: "hidden" });
+    await setPreviewVersion(false);
+
+    await page.clock.install();
+    // Reinitialize Berta with the virtual clock so the idle schedule is deterministic.
+    await page.setViewportSize({ width: 600, height: 900 });
+    await page.waitForFunction(() => window.fixture.panel._berta?.mobile);
+    await page.evaluate(() => { Math.random = () => .5; });
+    await page.setViewportSize({ width: 1120, height: 900 });
+    await page.waitForFunction(() => window.fixture.panel._berta?.visible);
+    const before = await Promise.all([".top", ".tabs", ".app-mark", ".top-action"].map(selector =>
+      page.locator(selector).boundingBox()));
+    const restingLogo = await logo.locator("img").elementHandle();
+
+    await page.clock.runFor(2900);
+    assert.equal(await face.count(), 0);
+    await page.clock.runFor(3100);
+    assert.equal(await face.count(), 1);
+    assert.ok(await panel.evaluate(node => node._berta.angle > 0), "Automatic morph should be in progress");
+    await page.evaluate(() => { Math.random = () => .8; });
+    await page.clock.runFor(6100);
+    assert.ok(await panel.evaluate(node => Math.abs(node._berta.gazeX) > .05), "Berta looks around without pointer input");
+    await page.evaluate(() => { Math.random = () => .5; });
+    await page.clock.runFor(13800);
+    assert.equal(await face.count(), 1);
+    const automaticLine = await speech.textContent();
+    assert.ok(automaticLine.length > 10, "A phrase appears without clicking");
+    assert.ok(await panel.evaluate(node => !["surprise", "pondering", "sad"].includes(node._berta.target)));
+    assert.ok(await panel.evaluate(node => {
+      const random = Math.random;
+      try {
+        return Array.from({ length: 20 }, (_, i) => {
+          Math.random = () => i / 20;
+          return node._berta.chooseExpression();
+        }).every(mood => !["surprise", "pondering", "sad"].includes(mood));
+      } finally {
+        Math.random = random;
+      }
+    }));
+    await bertaButton.click();
+    assert.equal(await face.count(), 1);
+    const firstLine = await speech.textContent();
+    await page.clock.runFor(2600);
+    const fullLine = await speech.textContent();
+    assert.ok(fullLine.length > firstLine.length);
+    assert.notEqual(fullLine, automaticLine);
+    assert.deepEqual(await Promise.all([".top", ".tabs", ".app-mark", ".top-action"].map(selector =>
+      page.locator(selector).boundingBox())), before);
+    const bubble = await speech.boundingBox();
+    assert.ok(bubble.y >= before[0].y && bubble.y + bubble.height <= before[0].y + before[0].height);
+    assert.ok(bubble.x + bubble.width <= before[2].x);
+
+    await page.clock.runFor(600);
+    assert.equal(await panel.evaluate(node => node._berta.target), "smile");
+    const gaze = face.locator("[data-face] path").first();
+    const mouthCurve = () => face.locator("[data-face] path").last().evaluate(node => {
+      const [, y0, , y1, , y2] = node.getAttribute("d").match(/-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi).map(Number);
+      return y1 - (y0 + y2) / 2;
+    });
+    // Move over calendar content, far from the mascot, and allow gaze to settle.
+    await panel.dispatchEvent("pointerleave");
+    await page.clock.runFor(450);
+    const neutral = await gaze.getAttribute("d");
+    await page.mouse.move(20, 220);
+    await page.clock.runFor(450);
+    assert.notEqual(await gaze.getAttribute("d"), neutral);
+    assert.ok(await mouthCurve() > 0, "Perspective preserves the smile");
+    await panel.dispatchEvent("pointerleave");
+    await page.clock.runFor(450);
+    assert.equal(await gaze.getAttribute("d"), neutral);
+
+    for (const tab of ["calendar", "export", "config"]) {
+      await act(page.locator("[data-tab='" + tab + "']"));
+      assert.equal(await face.count(), 1);
+      assert.equal(await logo.locator("img").evaluate((node, previous) => node === previous, restingLogo), true);
+    }
+    await checkScrollPause();
+    await checkScrollPause();
+    await page.clock.runFor(13500);
+    assert.equal(await face.count(), 1);
+    // Keep fastForward from collapsing the next ambient line onto the return deadline.
+    await panel.evaluate(node => node._berta.clearTimer("ambientSpeechTimer"));
+    await page.clock.fastForward(245000);
+    await page.clock.runFor(2300);
+    assert.equal(await face.count(), 0);
+    assert.equal(await speech.isVisible(), false);
+    await page.clock.runFor(3200);
+    assert.equal(await face.count(), 0);
+    await page.clock.runFor(3400);
+    assert.equal(await face.count(), 1);
+
+    // A due automatic return waits for both typing and display to finish.
+    await panel.evaluate(node => node._berta.say());
+    assert.equal(await speech.textContent(), "", "The wake morph cannot speak");
+    await page.clock.runFor(2300);
+    await bertaButton.click();
+    const typed = await speech.textContent();
+    assert.ok(typed.length > 0);
+    await panel.evaluate(node => {
+      const berta = node._berta;
+      berta.scheduleTimer("cycleTimer", () => berta.returnToLogo(), 80);
+    });
+    await page.clock.runFor(250);
+    assert.ok((await speech.textContent()).length > typed.length);
+    assert.notEqual(await panel.evaluate(node => node._berta.target), "clock");
+    await page.clock.runFor(1900);
+    const held = await speech.textContent();
+    assert.ok(held.length > 10);
+    await bertaButton.click();
+    assert.equal(await speech.textContent(), held, "A click cannot replace the last line while return is due");
+    await page.clock.runFor(1000);
+    assert.equal(await speech.textContent(), held);
+    await page.clock.runFor(2150);
+    assert.equal(await speech.textContent(), "");
+    assert.equal(await panel.evaluate(node => node._berta.target), "clock");
+    await panel.evaluate(node => node._berta.say());
+    assert.equal(await speech.textContent(), "", "The return morph cannot speak");
+    await page.clock.runFor(2200);
+    assert.equal(await face.count(), 0);
+    assert.equal(await panel.evaluate(node => node._berta.ambientSpeechTimer), null);
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.waitForFunction(() => window.fixture.panel._berta.motion.matches);
+    await page.clock.runFor(80);
+    await face.waitFor({ state: "detached" });
+    await bertaButton.click();
+    assert.equal(await face.count(), 0);
+    assert.equal(await speech.textContent(), "");
+    await page.clock.runFor(46000);
+    assert.equal(await face.count(), 0);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.waitForFunction(() => !window.fixture.panel._berta.motion.matches);
+
+    for (let iteration = 0; iteration < 2; iteration++) {
+      await bertaButton.click();
+      assert.equal(await face.count(), 1);
+      assert.equal(await speech.textContent(), "", "Click during the wake morph waits for the face");
+      if (iteration === 0) {
+        await page.clock.runFor(2150);
+        assert.ok((await speech.textContent()).length > 0);
+      }
+      await panel.evaluate(node => {
+        const parent = node.parentElement;
+        const old = node._berta;
+        node.remove();
+        if (node._berta !== null || !old.listeners.signal.aborted || old.frame !== null ||
+            old.gazeFrame !== null || old.cycleTimer !== null || old.blinkTimer !== null ||
+            old.speechTimer !== null || old.ambientSpeechTimer !== null || old.lookTimer !== null ||
+            old.overlay.childElementCount || old.speech.textContent) {
+          throw Error("Berta was not cleaned up on disconnect");
+        }
+        parent.append(node);
+      });
+      await page.waitForFunction(() => window.fixture.panel._berta?.visible);
+      assert.equal(await face.count(), 0);
+    }
   } finally {
     await page.close();
   }
 }
 
+async function testBertaActions(browser, mobile) {
+  const page = await browser.newPage({
+    viewport: mobile ? { width: 390, height: 844 } : { width: 1120, height: 900 },
+    hasTouch: mobile,
+  });
+  page.setDefaultTimeout(5000);
+  try {
+    await page.clock.install();
+    await page.route("https://steuertage.test/**", route => route.fulfill(route.request().isNavigationRequest()
+      ? { contentType: "text/html", body: "<meta name='viewport' content='width=device-width, initial-scale=1'>" }
+      : { contentType: "text/javascript", body: js }));
+    await page.goto("https://steuertage.test/");
+    await page.evaluate(async () => {
+      Math.random = () => .5;
+      await import("/steuertage_panel.js");
+      const panel = document.createElement("steuertage-panel");
+      document.body.append(panel);
+      window.bertaActions = panel;
+      panel._loadEvents = async () => {};
+      panel._loadExportEvents = async () => {
+        panel._exportEvents = [];
+        panel._render();
+      };
+      panel.hass = {
+        locale: { language: "en" }, config: { time_zone: "UTC" }, user: { is_admin: false },
+        states: { "calendar.profile": {
+          entity_id: "calendar.profile", state: "on",
+          attributes: { worklog_person_entity: "person.test", worklog_entry_id: "test", worklog_person_name: "Test" },
+        } },
+        callService: () => new Promise((resolve, reject) => { window.completeDay = { resolve, reject }; }),
+      };
+    });
+    const panel = page.locator("steuertage-panel");
+    const speech = panel.locator("[data-berta-speech]");
+    const face = panel.locator("[data-berta-face] svg");
+    const reaction = () => panel.evaluate(node => node._berta.reaction?.key);
+    const saveDay = () => panel.locator("[data-type='home_office']").evaluate(button => button.click());
+    await page.waitForFunction(() => window.bertaActions._berta?.visible &&
+      window.bertaActions._berta.pausedAt === null);
+    await panel.evaluate(node => {
+      node._selectDate(node._isoDate(new Date()));
+      node._render();
+    });
+    await saveDay();
+    assert.equal(await reaction(), undefined, "A pending write must never claim success");
+    await page.evaluate(() => window.completeDay.reject(new Error("save failed")));
+    await page.waitForFunction(() => !window.bertaActions._busy);
+    assert.equal(await reaction(), "error");
+    assert.equal(await speech.textContent(), "", "The logo morph must complete before speaking");
+    await page.clock.runFor(3250);
+    if (mobile) {
+      assert.equal(await speech.isVisible(), false);
+      assert.equal(await speech.textContent(), "");
+      assert.equal(await face.count(), 1);
+    } else {
+      assert.match(await speech.textContent(), /something went wrong|Take a look/);
+    }
+    await page.clock.runFor(4400);
+
+    await panel.evaluate(node => {
+      node.hass = { ...node._hass, locale: { language: "de" }, themes: { darkMode: true } };
+      if (!node._berta.mobile) node._berta.say();
+    });
+    if (!mobile) assert.ok((await speech.textContent()).length, "An ambient line is active");
+    await saveDay();
+    await page.evaluate(() => window.completeDay.resolve());
+    await page.waitForFunction(() => !window.bertaActions._busy);
+    assert.equal(await reaction(), "home_office");
+    assert.equal(await speech.textContent(), "", "The confirmed calendar change replaces the ambient line");
+    await page.clock.runFor(550);
+    if (mobile) {
+      assert.equal(await panel.evaluate(node => node._berta.target), "content");
+      assert.equal(await speech.isVisible(), false);
+      assert.equal(await speech.textContent(), "");
+    } else {
+      assert.ok((await speech.textContent()).length);
+      assert.equal(await speech.count(), 1);
+      await page.clock.runFor(1200);
+      const homePrefix = await speech.textContent();
+      assert.ok(await panel.evaluate((node, prefix) => node._berta.linesFor("home_office", [
+        ["Homeoffice ist notiert!", ""], ["Homeoffice notiert. Kurzer Arbeitsweg, kurzer Eintrag!", ""],
+      ]).some(([line]) => line.startsWith(prefix)), homePrefix));
+      const bubble = await speech.boundingBox();
+      const logo = await panel.locator("[data-action='berta']").boundingBox();
+      assert.ok(bubble.width > 0 && bubble.x >= 0 && bubble.x + bubble.width <= logo.x + 1);
+    }
+    await page.clock.runFor(5000);
+
+    await panel.locator("[data-tab='export']").evaluate(button => button.click());
+    await panel.evaluate(node => {
+      node._exportLogo = async () => { throw new Error("export failed"); };
+    });
+    await panel.locator("[data-download='pdf']").evaluate(button => button.click());
+    await page.waitForFunction(() => window.bertaActions._berta.reaction?.key === "error");
+    assert.match(await panel.evaluate(node => node._message), /konnte nicht exportiert werden/);
+
+    const download = page.waitForEvent("download");
+    await panel.locator("[data-download='csv']").evaluate(button => button.click());
+    assert.match((await download).suggestedFilename(), /\.csv$/);
+    await page.waitForFunction(() => window.bertaActions._berta.reaction?.key === "csv");
+    const first = await panel.evaluate(node => {
+      const current = node._berta.reaction;
+      node._bertaFeedbackForView()("csv");
+      return node._berta.reaction === current;
+    });
+    assert.equal(first, true, "Rapid repeats are coalesced");
+    await page.clock.runFor(2300);
+    if (mobile) assert.equal(await speech.textContent(), "");
+    else {
+      const csvPrefix = await speech.textContent();
+      assert.ok(csvPrefix && await panel.evaluate((node, prefix) => node._berta.linesFor("csv", [
+        ["Deine CSV-Datei ist bereit!", ""], ["Alles in Reih und Spalte.", ""],
+      ]).some(([line]) => line.startsWith(prefix)), csvPrefix));
+    }
+
+    await page.evaluate(() => {
+      const current = window.bertaActions;
+      const saved = new Map();
+      window.bertaPreferences = saved;
+      window.openBertaProfile = (user, language = "de") => {
+        const previous = window.bertaActions;
+        const next = document.createElement("steuertage-panel");
+        next._tab = "config";
+        next.panel = { config: { version: "test" } };
+        next.hass = { ...current._hass, locale: { language }, user: { id: user, is_admin: false },
+          connection: { sendMessagePromise: async request => {
+            if (request.type !== "steuertage/appearance") throw Error(request.type);
+            if (request.berta) saved.set(user, request.berta);
+            return { contrast: "standard", berta: saved.get(user) };
+          } },
+        };
+        previous.replaceWith(next);
+        window.bertaActions = next;
+      };
+      window.openBertaProfile("account-alpha");
+    });
+    const group = panel.locator(".personalization");
+    const picker = group.locator(".berta-settings");
+    const preview = picker.locator(".berta-preview");
+    const contrastSettings = group.locator(".appearance-settings");
+    const personality = mode => picker.locator(`[data-berta-personality="${mode}"]`);
+    const selectedPersonality = () => picker.locator("[aria-pressed='true']").getAttribute("data-berta-personality");
+    const example = picker.locator("[data-berta-example]");
+    await picker.waitFor({ state: "attached" });
+    assert.equal(await picker.isVisible(), !mobile);
+    assert.equal(await preview.isVisible(), !mobile);
+    assert.equal(await contrastSettings.isVisible(), true);
+    assert.equal(await group.locator("h3").textContent(), "Personalisierung");
+    assert.equal(await contrastSettings.locator("h4").textContent(), "Kontrast & Lesbarkeit");
+    assert.deepEqual(await group.evaluate(node => [...node.children].map(child => child.className)),
+      ["section-heading", "export-period berta-settings", "export-period appearance-settings"]);
+    assert.equal(await group.evaluate(node =>
+      Boolean(node.parentElement.querySelector(".config-card").compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
+    await page.evaluate(() => window.openBertaProfile("account-alpha", "en"));
+    await group.waitFor({ state: "visible" });
+    assert.equal(await group.locator("h3").textContent(), "Personalization");
+    assert.deepEqual(await picker.locator("button").allTextContents(), ["Berta off", "Matter-of-fact", "Cheeky (default)", "Sarcastic"]);
+    assert.equal(await contrastSettings.locator("h4").textContent(), "Contrast & Readability");
+    assert.match(await picker.locator(".berta-intro p").first().textContent(), /Steuertage mascot/);
+    await page.evaluate(() => window.openBertaProfile("account-alpha"));
+    await group.waitFor({ state: "visible" });
+    assert.match(await picker.locator(".berta-intro p").first().textContent(), /Steuertage-Maskottchen/);
+    assert.equal(await preview.locator("img").getAttribute("src"), await panel.locator(".app-mark img").getAttribute("src"));
+    const previewFace = preview.locator("[data-face]");
+    const previewState = () => panel.evaluate(node => {
+      const current = node._bertaPreview;
+      return current ? { target: current.target, animating: current.frame !== null } : null;
+    });
+    if (!mobile) {
+      assert.deepEqual(await previewState(), { target: "happy", animating: false });
+      assert.deepEqual(await previewFace.locator("path").evaluateAll(paths => paths.map(path => path.getAttribute("d"))),
+        ["M99 123Q108 108 117 123", "M137 123Q146 108 155 123", "M105 144Q127 177 149 144"]);
+      const [bounds, intro] = await Promise.all([preview.boundingBox(), picker.locator(".berta-intro").boundingBox()]);
+      assert.equal(bounds.width, 72);
+      assert.ok(Math.abs(bounds.x + bounds.width - intro.x - intro.width) <= 1);
+      await page.setViewportSize({ width: 700, height: 900 });
+      assert.equal(await preview.isVisible(), true);
+      assert.equal(await group.evaluate(node => node.scrollWidth <= node.clientWidth), true);
+      await page.setViewportSize({ width: 1120, height: 900 });
+    } else {
+      assert.equal(await previewState(), null);
+      assert.equal(await previewFace.count(), 0);
+      const heading = await group.locator(".section-heading").first().boundingBox();
+      const contrast = await contrastSettings.boundingBox();
+      assert.equal(Math.round(contrast.y - heading.y - heading.height), 6);
+      assert.equal(await group.evaluate(node => node.scrollWidth <= node.clientWidth), true);
+    }
+    assert.deepEqual(await picker.locator("button").allTextContents(), ["Berta aus", "Sachlich", "Frech (Standard)", "Hämisch"]);
+    assert.equal(await selectedPersonality(), "cheeky");
+    const examples = {
+      factual: "„Der Homeoffice-Tag wurde erfolgreich eingetragen.“",
+      cheeky: "„Heute war der Arbeitsweg wieder besonders lang, was?“",
+      wry: "„Vom Bett zum Schreibtisch. Hoffentlich hast du den Berufsverkehr überlebt!“",
+      off: "Berta bleibt ausgeschaltet. Das Steuertage-Logo wird ohne Animationen angezeigt.",
+    };
+    assert.equal(await example.textContent(), examples.cheeky);
+    await page.waitForFunction(() => window.bertaActions._berta?.visible);
+    const logo = panel.locator(".app-mark");
+    const logoBefore = await logo.boundingBox();
+    if (mobile) {
+      await page.evaluate(() => {
+        window.bertaPreferences.set("account-alpha", "off");
+        window.openBertaProfile("account-alpha");
+      });
+    } else {
+      for (const darkMode of [false, true]) {
+        for (const contrast of ["standard", "enhanced", "high"]) {
+          const [bertaStyles, contrastStyles] = await panel.evaluate((node, { darkMode, contrast }) => {
+            node._appearance.mode = contrast;
+            node.hass = { ...node._hass, themes: { ...node._hass.themes, darkMode } };
+            return [".berta-settings", ".appearance-settings"].map(selector => {
+              const section = node.shadowRoot.querySelector(selector);
+              return [".appearance-options", "button[aria-pressed='true']", ".section-heading p", ".appearance-options + p"].map(part => {
+                const style = getComputedStyle(section.querySelector(part));
+                return [style.backgroundColor, style.borderTopColor, style.fontSize, style.fontWeight, style.color];
+              });
+            });
+          }, { darkMode, contrast });
+          assert.deepEqual(bertaStyles, contrastStyles);
+          assert.notEqual(await personality("off").evaluate(button => getComputedStyle(button).backgroundColor),
+            await personality("factual").evaluate(button => getComputedStyle(button).backgroundColor));
+        }
+      }
+      for (const [mode, pattern, first, final] of [
+        ["factual", /Bürotag/, "smile", "smile"], ["wry", /doch noch|gibt es noch/, "pondering", "content"],
+        ["cheeky", /Original/, "wink", "happy"],
+      ]) {
+        await personality(mode).click();
+        assert.equal(await example.textContent(), examples[mode]);
+        assert.equal(await picker.locator(".appearance-options").evaluate(node =>
+          Number(getComputedStyle(node).getPropertyValue("--contrast-position"))), ["off", "factual", "cheeky", "wry"].indexOf(mode));
+        assert.equal(await speech.textContent(), "");
+        assert.deepEqual(await previewState(), { target: first, animating: true });
+        await page.clock.runFor(950);
+        assert.deepEqual(await previewState(), { target: final, animating: false });
+        await page.waitForFunction(mode => window.bertaPreferences.get("account-alpha") === mode &&
+          !window.bertaActions._appearance.bertaSaving, mode);
+        const lines = await panel.evaluate(node =>
+          node._berta.linesFor("office", [["Original", "Original"]]).map(line => line[0]));
+        assert.ok(lines.length > (mode === "cheeky" ? 1 : 2));
+        assert.ok(lines.some(line => pattern.test(line)));
+      }
+      await panel.evaluate(node => { window.bertaBeforeOff = node._berta; });
+      await personality("cheeky").press("ArrowRight");
+      assert.equal(await selectedPersonality(), "wry");
+      assert.equal(await personality("wry").evaluate(button => button.getRootNode().activeElement === button), true);
+      await personality("off").click();
+      await page.waitForFunction(() => window.bertaPreferences.get("account-alpha") === "off" &&
+        !window.bertaActions._appearance.bertaSaving);
+      assert.equal(await page.evaluate(() => window.bertaBeforeOff.listeners.signal.aborted &&
+        window.bertaBeforeOff.cycleTimer === null && window.bertaBeforeOff.ambientSpeechTimer === null), true);
+    }
+    await page.waitForFunction(() => window.bertaActions._appearance?.berta === "off");
+    assert.equal(await example.textContent(), examples.off);
+    assert.equal(await picker.locator(".appearance-options").evaluate(node =>
+      Number(getComputedStyle(node).getPropertyValue("--contrast-position"))), 0);
+    assert.equal(await preview.isVisible(), !mobile);
+    const staticLogo = await logo.boundingBox();
+    assert.deepEqual([staticLogo.width, staticLogo.height], [logoBefore.width, logoBefore.height]);
+    assert.equal(await panel.locator("[data-action='berta']").isDisabled(), true);
+    await page.clock.runFor(9500);
+    assert.equal(await previewFace.count(), 0);
+    assert.deepEqual(await previewState(), mobile ? null : { target: "clock", animating: false });
+    assert.equal(await face.count(), 0);
+    assert.equal(await panel.evaluate(node => node._berta === null && node._bertaViewport === null), true);
+    await page.evaluate(() => window.openBertaProfile("account-beta"));
+    await picker.waitFor({ state: "attached" });
+    assert.equal(await selectedPersonality(), "cheeky");
+    await page.evaluate(() => window.openBertaProfile("account-alpha"));
+    await picker.waitFor({ state: "attached" });
+    assert.equal(await selectedPersonality(), "off");
+    if (mobile) {
+      await page.evaluate(() => {
+        window.bertaPreferences.set("account-alpha", "factual");
+        window.openBertaProfile("account-alpha");
+      });
+    } else {
+      await personality("factual").click();
+      assert.deepEqual(await previewState(), { target: "smile", animating: true });
+      await panel.evaluate(async node => {
+        for (const mode of ["cheeky", "wry", "off", "factual"]) await node._setBertaPersonality(mode);
+      });
+      await page.clock.runFor(2600);
+      assert.deepEqual(await previewState(), { target: "smile", animating: false });
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.waitForFunction(() => window.bertaActions._bertaPreview?.motion.matches);
+      await panel.evaluate(node => node._setBertaPersonality("wry"));
+      assert.deepEqual(await previewState(), { target: "content", animating: false });
+      await panel.evaluate(node => node._setBertaPersonality("off"));
+      assert.deepEqual(await previewState(), { target: "clock", animating: false });
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await page.waitForFunction(() => window.bertaActions._bertaPreview?.motion.matches === false);
+      await panel.evaluate(node => node._setBertaPersonality("factual"));
+    }
+    await logo.scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => window.bertaActions._berta?.visible &&
+      window.bertaActions._berta.personality === "factual");
+    await panel.evaluate(node => node._bertaFeedbackForView()("office"));
+    await page.clock.runFor(2450);
+    assert.equal(await face.count(), 1);
+    if (mobile) assert.equal(await speech.textContent(), "");
+    else assert.ok((await speech.textContent()).length);
+    await panel.locator("[data-tab=calendar]").evaluate(button => button.click());
+    assert.equal(await previewState(), null);
+  } finally {
+    await page.close();
+  }
+}
+
+function testBertaRotation() {
+  const { nextBertaLine, HeaderBerta, BERTA_REACTIONS } = vm.runInNewContext(
+    js.replace("import.meta.url", '"https://steuertage.test/steuertage_panel.js"') +
+      "\n({ nextBertaLine, HeaderBerta, BERTA_REACTIONS });",
+    { URL, HTMLElement: class {}, customElements: { get: () => true } },
+  );
+  const pool = [["A", "A-en"], ["B", "B-en"], ["C", "C-en"]];
+  const rotation = { groups: new Map() };
+  const pick = (lines, group = "factual:office") => nextBertaLine(rotation, group, lines, (de, en) => en);
+  let previous;
+  for (let cycle = 0; cycle < 5; cycle++) {
+    const lines = pool.map(() => pick(pool));
+    assert.deepEqual(lines.slice().sort(), ["A-en", "B-en", "C-en"]);
+    assert.notEqual(lines[0], previous);
+    previous = lines.at(-1);
+  }
+  assert.equal(pick([["D", "D-en"]]), "D-en");
+  assert.equal(pick([["E", "E-en"]], "wry:office"), "E-en");
+  assert.equal(pick(pool.slice(0, 1)), "A-en");
+  const linesFor = (personality, event) =>
+    HeaderBerta.prototype.linesFor.call({ personality }, event, BERTA_REACTIONS[event].slice(1));
+  assert.ok(linesFor("wry", "office").some(([de]) => de.includes("entstaubt")));
+  assert.ok(!linesFor("factual", "office").some(([de]) => de.includes("entstaubt")));
+  assert.ok(linesFor("cheeky", "html").some(([de]) => de.includes("Frisch exportiert")));
+  assert.ok(!linesFor("cheeky", "html").some(([de]) => de.includes("Druckerei")));
+  for (const event of ["sick_leave", "error"]) {
+    assert.equal(JSON.stringify(linesFor("factual", event)), JSON.stringify(linesFor("wry", event)));
+  }
+}
+
 (async () => {
+  testBertaRotation();
   for (const engine of [chromium, webkit]) {
     const browser = await engine.launch({ executablePath: engine === chromium ? process.env.CHROMIUM_PATH : undefined });
     try {
       for (const mobile of [false, true]) {
         await testEditor(browser, mobile);
+        await testBertaActions(browser, mobile);
         console.log(engine.name(), mobile ? "touch" : "mouse", "person settings passed");
       }
     } finally {

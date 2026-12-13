@@ -49,6 +49,8 @@ Alle veröffentlichten Versionen und Installationsdateien findest du unter [GitH
 
 ## Neuigkeiten
 
+In **1.1.2** bekommt Berta mehrere Persönlichkeiten und mehr Sprüche. Unter „Personalisierung“ kannst du ihren Ton wählen oder Berta deaktivieren. Die [Steuertage-Webseite](https://mongrelx15.github.io/Steuertage/) bietet Anleitungen und einen [interaktiven Einrichtungsassistenten](https://mongrelx15.github.io/Steuertage/setup.html).
+
 Aktuelle und frühere Änderungen findest du in den [Release Notes](https://github.com/mongrelX15/Steuertage/releases).
 
 ## Einrichtung

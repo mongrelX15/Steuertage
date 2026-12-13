@@ -94,7 +94,14 @@ def test_entity_registration_reuses_day_id_and_survives_rename(modules, monkeypa
         asyncio.run(sensor.async_setup_entry(hass, entry, created.extend))
         asyncio.run(binary.async_setup_entry(hass, entry, created.extend))
     ids = [entity._attr_unique_id for entity in created]
-    assert len(ids) == len(set(ids)) == 20  # Ten entities for each of two profiles.
+    assert len(ids) == len(set(ids)) == 22  # Eleven entities for each of two profiles.
+    assert "alpha_live_diagnostics" in ids and "beta_live_diagnostics" in ids
+    for person in people:
+        live = next(entity for entity in created if entity._attr_unique_id == f"{person.entry_id}_live_diagnostics")
+        person.detection_progress = lambda: {"seconds": 60}
+        assert live.extra_state_attributes["worklog_entry_id"] == person.entry_id
+        assert live.extra_state_attributes["worklog_live_diagnostics"]["worklog_detection_progress"] == {"seconds": 60}
+        assert live._attr_entity_registry_visible_default is False
     assert "alpha_day_type" in ids and "beta_day_type" in ids
     assert "alpha_review_required" in ids and "beta_review_required" in ids
     person = people[0]

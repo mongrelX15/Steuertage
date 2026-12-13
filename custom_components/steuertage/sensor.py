@@ -40,6 +40,7 @@ async def async_setup_entry(
         [
             WorklogDurationSensor(coordinator, entry),
             WorklogDaySensor(coordinator, entry),
+            WorklogLiveSensor(coordinator, entry),
             *(WorklogMetricSensor(coordinator, entry, description) for description in METRIC_SENSORS),
         ]
     )
@@ -81,6 +82,35 @@ class WorklogDurationSensor(CoordinatorEntity[WorklogCoordinator], SensorEntity)
             "homeoffice_sekunden": data["homeoffice_seconds"],
             "schwellwert_stunden": data["threshold_hours"],
             "schwellwert_minuten": data["threshold_minutes"],
+        }
+
+
+class WorklogLiveSensor(CoordinatorEntity[WorklogCoordinator], SensorEntity):
+    """Provide live panel diagnostics independently of native calendar events."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Live-Erkennungsdaten"
+    _attr_entity_registry_visible_default = False
+    _unrecorded_attributes = frozenset({"worklog_live_diagnostics"})
+
+    def __init__(self, coordinator: WorklogCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_live_diagnostics"
+        self._attr_device_info = _device_info(coordinator, entry)
+
+    @property
+    def native_value(self):
+        return self.coordinator.data["date"]
+
+    @property
+    def extra_state_attributes(self):
+        return {
+            "worklog_entry_id": self.coordinator.entry_id,
+            "worklog_live_diagnostics": {
+                "worklog_computer_reachability": self.coordinator.reachability_diagnostics(),
+                "worklog_homeoffice_diagnostics": self.coordinator.homeoffice_diagnostics(),
+                "worklog_detection_progress": self.coordinator.detection_progress(),
+            },
         }
 
 

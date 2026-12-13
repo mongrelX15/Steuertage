@@ -762,7 +762,7 @@ const { chromium }=require("playwright");
      const avatar = page.locator(".calendar-header-avatar .profile-avatar");
      const image = page.locator(".calendar-header-avatar img");
      assert.equal(await image.getAttribute("src"), "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a66kAAAAASUVORK5CYII=");
-     const size = width < 500 ? 48 : 52;
+     const size = width <= 600 ? 40 : width <= 650 ? 42 : 52;
      const bounds = await avatar.boundingBox();
      assert.deepEqual([bounds.width, bounds.height], [size, size]);
      await act(person("test"));

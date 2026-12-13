@@ -257,12 +257,14 @@ def test_restored_options_control_detection_after_reload(scenario, modules, monk
 
 def test_native_calendar_suppresses_real_coordinator_ticks(scenario, monkeypatch):
     from test_calendar import _calendar
+    from test_native_entities import _entity_modules
 
+    sensors, _ = _entity_modules(monkeypatch)
     coordinator = scenario.person("calendar-ticks")
     coordinator.threshold_seconds = 30
-    entity = _calendar(monkeypatch).WorklogCalendar(
-        coordinator, SimpleNamespace(data={}, options={}, entry_id=coordinator.entry_id),
-    )
+    entry = SimpleNamespace(data={}, options={}, entry_id=coordinator.entry_id)
+    live = sensors.WorklogLiveSensor(coordinator, entry)
+    entity = _calendar(monkeypatch).WorklogCalendar(coordinator, entry)
     diagnostics_writes = []
     entity.async_write_ha_state = lambda: diagnostics_writes.append(coordinator.reachability_diagnostics())
     scenario.tick(coordinator)
@@ -277,7 +279,9 @@ def test_native_calendar_suppresses_real_coordinator_ticks(scenario, monkeypatch
     scenario.tick(coordinator, 60)
     entity._handle_coordinator_update()
     assert entity.writes == 2
-    assert diagnostics_writes[-1]["duration_minutes"] == 1
+    assert diagnostics_writes == []
+    diagnostics = live.extra_state_attributes["worklog_live_diagnostics"]["worklog_computer_reachability"]
+    assert diagnostics["duration_minutes"] == 1
 
 
 @pytest.fixture
@@ -1090,7 +1094,7 @@ def test_daily_timeline_uses_actual_length_of_local_dst_day(scenario, month, day
     assert end.astimezone(local.tzinfo).date() - start.astimezone(local.tzinfo).date() == timedelta(days=1)
 
 
-def test_daily_timeline_restores_observed_dev65_spans_with_unknown_prefix(scenario):
+def test_daily_timeline_restores_legacy_spans_with_unknown_prefix(scenario):
     s = scenario
     wifi, lan = "device_tracker.computer", "binary_sensor.lan"
     s.set_state(lan, "on")
@@ -1285,3 +1289,35 @@ def test_homeoffice_timeline_credits_only_detector_intervals_and_keeps_restart_g
     s.tick(person)
     assert set(person.homeoffice_diagnostics()["inputs"]) == {"home_zone", "work_status"}
     assert person.homeoffice_diagnostics()["timeline"]["duration_seconds"] == 40
+
+
+def test_calendar_does_not_reload_on_tracking_ticks_but_updates_on_logged_changes(scenario, monkeypatch):
+    from test_calendar import _calendar
+
+    coordinator = scenario.person("calendar-refresh", homeoffice_method="signal")
+    coordinator.threshold_seconds = 90
+    scenario.tick(coordinator)
+    entry = SimpleNamespace(data={}, options={}, entry_id=coordinator.entry_id)
+    calendar = _calendar(monkeypatch).WorklogCalendar(coordinator, entry)
+    calendar._handle_coordinator_update()
+    tracking = calendar.event
+    assert tracking.summary == "Erkennung läuft"
+    for _ in range(2):
+        scenario.tick(coordinator, 20)
+        calendar._handle_coordinator_update()
+    assert calendar.event == tracking
+    assert calendar.writes == 1
+
+    asyncio.run(coordinator.async_set_day_override(coordinator._date, "vacation", changed_by="test"))
+    calendar._handle_coordinator_update()
+    assert calendar.writes == 2
+    assert calendar.event.summary == "Urlaub"
+    assert calendar.event.uid == tracking.uid
+    scenario.tick(coordinator, 20)
+    calendar._handle_coordinator_update()
+    assert calendar.writes == 2
+    scenario.tick(coordinator, 30)
+    calendar._handle_coordinator_update()
+    assert coordinator.data["automatic_day_type"] == "home_office"
+    assert calendar.event.summary == "Urlaub"
+    assert calendar.writes == 3  # The event now records the changed automatic classification.

@@ -110,9 +110,15 @@ calendar.attributes.worklog_regular_workdays = ["6"];
 assert.equal([...panel._rangeWeekdays()].join(), "0");
 calendar = { entity_id: "calendar.person_a", attributes: { worklog_regular_workdays: ["0","1","2","3","4"] } };
 assert.equal([...panel._rangeWeekdays()].join(), "1,2,3,4,5");
+const mobileLabel = {};
+const mobileCount = {};
 const elements = {
+  ".mobile-range-count": mobileCount,
   "[data-action='multi-select']": { setAttribute(k, v) { this[k] = v; } },
-  "[data-action='mobile-multi-select']": { setAttribute(k, v) { this[k] = v; } },
+  "[data-action='mobile-multi-select']": {
+    setAttribute(k, v) { this[k] = v; },
+    querySelector(selector) { return selector === ".mobile-multi-label" ? mobileLabel : null; },
+  },
 };
 panel.shadowRoot = {
   querySelector(selector) { return elements[selector] || null; },
@@ -124,8 +130,10 @@ for (const active of [false, true]) {
     panel._updateVisibleDateSelection(new Set(Array.from({ length: count }, (_, i) => String(i))));
     assert.equal(elements["[data-action='multi-select']"].textContent,
       active ? "Mehrfachauswahl beenden" : "Mehrfachauswahl aktivieren");
-    assert.equal(elements["[data-action='mobile-multi-select']"].textContent,
+    assert.equal(mobileLabel.textContent,
       !active ? "Mehrfachauswahl" : count >= 2 ? "Mehrfachauswahl aufheben" : "Mehrfachauswahl aktiv");
+    assert.equal(mobileCount.hidden, count === 0);
+    assert.equal(mobileCount.textContent, " (" + count + ")");
     assert.equal(elements["[data-action='multi-select']"]["aria-pressed"], String(active));
     assert.equal(elements["[data-action='mobile-multi-select']"]["aria-pressed"], String(active));
   }
@@ -133,7 +141,7 @@ for (const active of [false, true]) {
 panel._multiSelectMode = true;
 panel._updateVisibleDateSelection(new Set(["1", "2"]));
 panel._updateVisibleDateSelection(new Set(["1"]));
-assert.equal(elements["[data-action='mobile-multi-select']"].textContent, "Mehrfachauswahl aktiv");
+assert.equal(mobileLabel.textContent, "Mehrfachauswahl aktiv");
 const title = elements[".selection-card-header h3"] = {};
 const status = elements[".selection-card-header .selection-status"] = {};
 panel._filteredMultiDates = new Set();
@@ -164,7 +172,8 @@ assert.equal(showSelection(["2026-11-30", "2026-12-01"]), "30/11/2026 to 01/12/2
 assert.equal(showSelection(["2026-11-30", "2026-12-02"]), "2 selected days");
 assert.doesNotMatch(source, /class='selection-count'/);
 assert.match(source, /this\._desktopMultiSelectLabel\(\) \+ "<\/button>"/);
-assert.match(source, /this\._mobileMultiSelectLabel\(selectedDateCount\) \+ "<\/button>"/);
+assert.match(source, /this\._mobileMultiSelectLabel\(selectedDateCount\) \+ "<\/span>"/);
+assert.match(source, /mobileSelectionCount \+ "<\/button>"/);
 """
     subprocess.run(["node", "-e", script, str(panel)], check=True)
 

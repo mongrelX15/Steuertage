@@ -23,7 +23,7 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .appearance import CONTRAST_LEVELS, AppearancePreferences
+from .appearance import BERTA_PERSONALITIES, CONTRAST_LEVELS, AppearancePreferences
 from .backups import AutomaticBackups, async_full_backup, async_restore_histories, backup_people, person_backup
 from .const import (
     CONF_DEVICE_TRACKER,
@@ -80,6 +80,7 @@ async def _async_setup_panel(hass: HomeAssistant) -> None:
             {
                 vol.Required("type"): "steuertage/appearance",
                 vol.Optional("contrast"): vol.In(CONTRAST_LEVELS),
+                vol.Optional("berta"): vol.In(BERTA_PERSONALITIES),
             }
         )
         @websocket_api.async_response
@@ -90,11 +91,13 @@ async def _async_setup_panel(hass: HomeAssistant) -> None:
         ) -> None:
             """Read or update the authenticated user's display preference."""
             try:
-                mode = await preferences.async_contrast(connection.user.id, msg.get("contrast"))
+                values = await preferences.async_preferences(
+                    connection.user.id, contrast=msg.get("contrast"), berta=msg.get("berta"),
+                )
             except OSError:
                 connection.send_error(msg["id"], "appearance_storage_failed", "Could not store appearance preferences.")
                 return
-            connection.send_result(msg["id"], {"contrast": mode})
+            connection.send_result(msg["id"], values)
 
         websocket_api.async_register_command(hass, appearance)
 

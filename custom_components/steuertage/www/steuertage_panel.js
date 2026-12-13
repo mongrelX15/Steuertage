@@ -40,21 +40,1009 @@ function readableColor(color, surfaces, minimum = 4.5, lighten = false) {
 
 const TRACKING_STATUS_LABEL = "Erkennung läuft – bitte warten";
 
-// Berta's artwork and clock/smile poses match the project website.
-const BERTA_CLOCK = [[127,101,127,110,127,119], [127,119,127,128,127,137], [127,137,140,146,153,155]];
-const BERTA_SMILE = [[108,118,108,124,108,130], [146,118,146,124,146,130], [109,146,127,172,145,146]];
-const BERTA_MARKUP = `<svg viewBox="0 -3 256 260" aria-hidden="true">
-        <g class="mascot-body">
-          <g fill="#19181a" stroke="#fff" stroke-width="6.5" stroke-linejoin="round">
-            <path d="M64 61V45Q64 8 99 8h56q36 0 36 37v16h-27V44q0-6-7-6H99q-8 0-8 7v16Z"/>
-            <rect x="7" y="106" width="240" height="137" rx="33"/>
-            <path d="M58 142H42Q3 142 3 107V96Q3 58 45 58h164q43 0 43 38v11q0 34-40 35h-18"/>
-          </g>
-          <circle cx="127" cy="137" r="58" fill="#ffc400"/>
-          <g data-face fill="none" stroke="#19181a" stroke-linecap="round" stroke-linejoin="round"><path/><path/><path/></g>
-          <path d="M175 201l14 15 33-32" fill="none" stroke="#ffb400" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
-        </g>
+// Overlay the clock face while keeping the original brand artwork underneath.
+const bertaMarkup = (gradientId, paths = "<path/><path/><path/>") => `<svg viewBox="0 0 256 256" aria-hidden="true">
+        <defs>
+          <linearGradient id="${gradientId}" gradientUnits="userSpaceOnUse" x1="113" y1="91" x2="156" y2="168">
+            <stop stop-color="#fcca0e"/>
+            <stop offset=".55" stop-color="#fcc202"/>
+            <stop offset="1" stop-color="#f9b701"/>
+          </linearGradient>
+        </defs>
+        <path d="M127 101v36l26 18" fill="none" stroke="url(#${gradientId})"
+              stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+        <g data-face fill="none" stroke="#181719" stroke-linecap="round" stroke-linejoin="round">${paths}</g>
 </svg>`;
+const BERTA_MARKUP = bertaMarkup("berta-clock-gold");
+
+const BERTA_FACES = {
+  clock: [[127,101,127,110,127,119],[127,119,127,128,127,137],[127,137,140,146,153,155]],
+  smile: [[108,118,108,124,108,130],[146,118,146,124,146,130],[109,146,127,172,145,146]],
+  blink: [[101,124,108,124,115,124],[139,124,146,124,153,124],[109,146,127,172,145,146]],
+  surprise: [[108,111,108,119,108,127],[146,111,146,119,146,127],[121,150,127,172,133,150]],
+  wink: [[101,125,108,116,115,125],[146,118,146,124,146,130],[109,146,127,172,145,146]],
+  content: [[101,124,108,124,115,124],[139,124,146,124,153,124],[112,148,127,167,142,148]],
+  curious: [[107,112,107,121,107,130],[148,120,148,125,148,130],[118,149,130,165,141,148]],
+  pondering: [[105,117,105,124,105,130],[141,119,141,125,141,130],[113,153,124,152,135,153]],
+  sad: [[105,117,105,124,105,130],[141,119,141,125,141,130],[113,154,123,149,133,153]],
+  happy: [[99,123,108,108,117,123],[137,123,146,108,155,123],[105,144,127,177,149,144]],
+};
+const BERTA_DEFAULT_STROKES = [9, 9, 6];
+const BERTA_PREVIEW_MARKUP = bertaMarkup("berta-preview-clock-gold");
+const BERTA_PREVIEW_EXPRESSIONS = {
+  factual: ["smile"],
+  cheeky: ["wink", "happy"],
+  wry: ["pondering", "content"],
+  off: ["clock"],
+};
+const BERTA_EXPRESSIONS = ["smile", "happy", "curious", "surprise", "wink", "content"];
+const BERTA_TIMERS = ["cycleTimer", "blinkTimer", "lookTimer", "ambientSpeechTimer", "speechTimer"];
+const BERTA_SLIM_EXPRESSIONS = new Set(["blink", "content", "happy"]);
+const BERTA_LINES = [
+  ["Ich behalte deine Arbeitstage im Blick.", "I keep an eye on your workdays."],
+  ["Schon wieder ein Tag für die Statistik.", "Another day for the statistics."],
+  ["Mein Arbeitsweg beträgt drei Pixel.", "My commute is three pixels."],
+  ["Keine Sorge, ich zähle mit.", "Don’t worry, I’m keeping count."],
+  ["Ich habe die Tage im Blick.", "I’ve got my eye on the days."],
+  ["Ein guter Tag zum Zählen.", "A good day for counting."],
+  ["Mein Büro passt in einen Browser-Tab.", "My office fits in a browser tab."],
+  ["Ich arbeite rund um die Uhr. Fast.", "I work around the clock. Almost."],
+  ["Homeoffice oder Büro? Ich passe auf.", "Home or office? I’m paying attention."],
+  ["Klein, aber ziemlich gut im Zählen.", "Small, but pretty good at counting."],
+  ["Briefmarken? Ich sammle lieber Arbeitstage.", "Stamps? I prefer collecting workdays."],
+  ["Mein Lieblingssport? Tage zählen.", "My favorite sport? Counting days."],
+  ["Steuern sind ernst. Ein Lächeln geht immer.", "Taxes are serious. A smile still helps."],
+  ["Auch Zahlen freuen sich über Gesellschaft.", "Numbers enjoy a little company too."],
+  ["Ich mag Kalender. Die haben so viele Fächer.", "I like calendars. So many little boxes."],
+  ["Kaffeepause? Ich bleibe am Zähler.", "Coffee break? I’ll keep an eye on the count."],
+];
+// Each reaction uses the panel's existing German/English language selection.
+const BERTA_REACTIONS = {
+  home_office: ["content", ["Homeoffice ist notiert!", "Home office noted!"], ["Homeoffice notiert. Kurzer Arbeitsweg, kurzer Eintrag!", "Home office noted. Short commute, short entry!"]],
+  office: ["content", ["Bürotag eingetragen!", "Office day recorded!"], ["Heute mal wieder die Kollegen besucht?", "Visited the colleagues for a change?"]],
+  office_and_home_office: ["happy", ["Büro und Homeoffice? Hab ich!", "Office and home office? Got it!"], ["Der Mischtag ist eingetragen.", "The mixed day is recorded."]],
+  vacation: ["happy", ["Urlaub eingetragen. Viel Erholung!", "Vacation recorded. Enjoy the break!"], ["Die Auszeit steht im Kalender!", "Your time off is on the calendar!"]],
+  sick_leave: ["smile", ["Gute Besserung!", "Get well soon!"], ["Krankentag eingetragen. Erhol dich gut.", "Sick day recorded. Take care."]],
+  business_trip: ["smile", ["Dienstreise notiert. Gute Reise!", "Business trip noted. Safe travels!"], ["Die Reise steht im Kalender.", "The trip is on the calendar."]],
+  no_work: ["content", ["Als arbeitsfrei eingetragen.", "Marked as a day off."], ["Der freie Tag ist notiert.", "Your day off is noted."]],
+  automatic: ["content", ["Die Automatik übernimmt wieder!", "Automatic detection takes over again!"], ["Jetzt doch anders? Na gut, die Automatik übernimmt!", "Changed your mind? All right, automation takes over!"]],
+  days: ["content", ["Die Tage sind eingetragen!", "The days are recorded!"], ["Kalender auf dem neuesten Stand.", "The calendar is up to date."]],
+  undo: ["content", ["Änderung rückgängig gemacht.", "Change undone."], ["Der vorherige Eintrag ist wieder da.", "The previous entry is back."]],
+  redo: ["content", ["Änderung wiederhergestellt.", "Change restored."], ["Die Änderung ist wieder im Kalender.", "The change is back on the calendar."]],
+  site: ["content", ["Standort aktualisiert!", "Workplace updated!"], ["Die Standortänderung ist gespeichert.", "The workplace change is saved."]],
+  pdf: ["happy", ["PDF ist bereit. Papierkram erledigt!", "Your PDF is ready. Paperwork sorted!"], ["Dein PDF ist bereit. Ich bin stolz auf uns!", "Your PDF is ready. I’m proud of us!"]],
+  csv: ["happy", ["Deine CSV-Datei ist bereit!", "Your CSV file is ready!"], ["Alles in Reih und Spalte.", "Everything in rows and columns."]],
+  txt: ["happy", ["Alles sauber aufgeschrieben!", "All neatly written down!"], ["Deine Textdatei ist fertig.", "Your text file is ready."]],
+  html: ["happy", ["Deine HTML-Auswertung ist bereit!", "Your HTML report is ready!"], ["Die Auswertung fürs Browserfenster ist fertig.", "Your report is ready to open in a browser."]],
+  backup: ["content", ["Sicher ist sicher!", "Better safe than sorry!"], ["Die Sicherung ist bereit.", "Your backup is ready."]],
+  restore: ["content", ["Wiederherstellung abgeschlossen!", "Restore complete!"], ["Die Sicherung ist eingelesen.", "Your backup has been imported."]],
+  profile: ["content", ["Alles eingestellt!", "All set!"], ["Damit kann ich arbeiten!", "I can work with that!"]],
+  detection: ["content", ["Erkennungsmethode gespeichert.", "Detection method saved."], ["Die neue Methode ist eingestellt.", "The new detection method is set."]],
+  computers: ["content", ["Die Arbeitsrechner sind aktualisiert.", "Your work computers are updated."], ["Die Rechnerliste ist gespeichert.", "Your computer list is saved."]],
+  workplaces: ["content", ["Die Arbeitsstätten sind gespeichert.", "Your workplaces are saved."], ["Die Standortliste ist aktualisiert.", "The workplace list is updated."]],
+  workdays: ["content", ["Die regelmäßigen Arbeitstage sind gespeichert.", "Your regular workdays are saved."], ["Deine Arbeitswoche ist aktualisiert.", "Your workweek is updated."]],
+  error: ["pondering", ["Hm, da ist etwas schiefgelaufen.", "Hmm, something went wrong."], ["Schau kurz auf den Hinweis.", "Take a look at the message."]],
+  calendar: ["curious", ["Hier ist der Kalender.", "Here’s the calendar."], ["Schauen wir auf die Tage.", "Let’s look at the days."]],
+  config: ["curious", ["Hier findest du das Arbeitsprofil.", "Here’s the work profile."], ["Ein Blick auf die Einstellungen?", "A look at the settings?"]],
+  export: ["curious", ["Zeit für einen Blick auf die Auswertung.", "Time to look at the report."], ["Hier sind die Daten fürs Steuerjahr.", "Here’s where your tax-year data lives."]],
+  person: ["curious", ["Ein anderes Arbeitsprofil.", "A different work profile."], ["Schauen wir in dieses Profil.", "Let’s look at this profile."]],
+  period: ["curious", ["Ein neuer Zeitraum im Blick.", "A new period in view."], ["Blättern kann ich auch.", "I can turn the pages too."]],
+  detail: ["curious", ["Schauen wir genauer hin.", "Let’s take a closer look."], ["Hier stehen die Details.", "Here are the details."]],
+};
+const BERTA_REPORT_LINES = [
+  ["Ordnung ist das halbe Steuerleben.", "A little order goes a long way at tax time."],
+  ["Zahlen im Blick. Kaffee wäre trotzdem nett.", "The numbers are in sight. Coffee would still be nice."],
+  ["Eine gute Übersicht spart Sucherei.", "A clear overview saves a lot of searching."],
+];
+const BERTA_PERSONALITIES = ["off", "factual", "cheeky", "wry"];
+const BERTA_TONES = {
+  home_office: [[["Homeoffice-Tag eingetragen.","Home office day recorded."],["Homeoffice gespeichert.","Home office saved."]],[["Vom Bett zum Schreibtisch. Den Berufsverkehr überlebt?","Bed to desk. Survived rush hour?"],["Der Schreibtisch war heute ja erstaunlich nah.","The desk was remarkably close today."]]],
+  office: [[["Bürotag eingetragen.","Office day recorded."],["Bürotag gespeichert.","Office day saved."]],[["Du weißt also doch noch, wo das Büro ist.","So you do remember where the office is."],["Das Büro gibt es noch. Gut zu wissen.","The office still exists. Good to know."]]],
+  office_and_home_office: [[["Mischtag eingetragen.","Mixed day recorded."],["Büro und Homeoffice gespeichert.","Office and home office saved."]],[["Zwei Arbeitsorte an einem Tag. Einer wäre wohl zu einfach gewesen.","Two workplaces in one day. One would have been too easy."],["Büro und Homeoffice. Wenigstens musste ich mich nicht entscheiden.","Office and home office. At least I didn’t have to choose."]]],
+  vacation: [[["Urlaub eingetragen.","Vacation recorded."],["Urlaub gespeichert. Gute Erholung!","Vacation saved. Enjoy the break!"]],[["Der Kalender hat die Abwesenheitsnotiz verstanden.","The calendar got the out-of-office message."],["Endlich mal ein Termin, der sich nach Pause anhört.","Finally, an appointment that sounds like a break."]]],
+  business_trip: [[["Dienstreise eingetragen.","Business trip recorded."],["Dienstreise gespeichert.","Business trip saved."]],[["Ein Arbeitsweg mit Zugabe. Die Dienstreise ist notiert.","A commute with an encore. Business trip recorded."],["Dienstreise notiert. Selbst der Kalender kommt hier herum.","Business trip noted. Even the calendar gets around."]]],
+  no_work: [[["Als arbeitsfrei gespeichert.","Saved as a day off."],["Ein freier Tag ist eingetragen.","A day off was recorded."]],[["Kaum trägt man nichts ein, ist es doch ein Eintrag.","Even a day off makes it into the paperwork."],["Ein freier Tag mit Aktenvermerk. Sehr gründlich.","A day off with a paper trail. Very thorough."]]],
+  automatic: [[["Manuelle Eintragung zurückgesetzt.","Manual entry reset."],["Die automatische Erfassung übernimmt wieder.","Automatic detection will take over again."]],[["Erst ändern, dann zurücknehmen. Du hältst mich auf Trab.","Change it, then undo it. You keep me busy."],["Die Automatik darf wieder ran. Sie hat geduldig gewartet.","Automation is back on duty. It’s been waiting patiently."]]],
+  days: [[["Alle ausgewählten Tage wurden gespeichert.","All selected days were saved."],["Die Sammeländerung wurde gespeichert.","The batch change was saved."]],[["Gleich mehrere Tage. Einzelarbeit war wohl zu gemütlich.","Several days at once. One by one was too relaxing."],["Ein ganzer Stapel erledigt. Fast wie am Fließband.","A whole stack done. Practically an assembly line."]]],
+  pdf: [[["Der PDF-Export ist bereit.","The PDF export is ready."],["Die PDF-Auswertung wurde erstellt.","The PDF report was created."]],[["Na endlich. Ich dachte, das wird ein Lebenswerk.","Finally. I thought this might become a life’s work."],["Dein PDF ist bereit. Die Bürokratie darf kurz applaudieren.","Your PDF is ready. Bureaucracy may now applaud."]]],
+  csv: [[["Der CSV-Export ist bereit.","The CSV export is ready."],["Die CSV-Datei wurde erstellt.","The CSV file was created."]],[["Alles in Spalten. Jetzt kann sich keine Zahl mehr rausreden.","Everything in columns. The numbers are out of excuses."],["Eine CSV. Chaos hat Hausverbot.","A CSV. Chaos has been shown the door."]]],
+  txt: [[["Der TXT-Export ist bereit.","The TXT export is ready."],["Die Textdatei wurde erstellt.","The text file was created."]],[["Text ohne Glanz. Der Inhalt muss wohl allein überzeugen.","Plain text. The content will have to do the heavy lifting."],["Eine Textdatei. Mehr Luxus braucht Papierkram offenbar nicht.","A text file. Apparently paperwork needs no more luxury."]]],
+  profile: [[["Das Arbeitsprofil wurde gespeichert.","The work profile was saved."],["Die Einstellungen wurden übernommen.","The settings were applied."]],[["Gespeichert. Die Einstellungen haben jetzt offiziell das Sagen.","Saved. The settings are officially in charge."],["Die Regeln stehen. Mal sehen, wie lange sie so bleiben.","The rules are set. Let’s see how long they last."]]],
+  navigation: [[["Die Ansicht wurde gewechselt.","The view has changed."],["Die gewählte Ansicht ist geöffnet.","The selected view is open."]],[["Eine weitere Ansicht. Der Kalender war wohl schon zu vertraut.","Another view. The calendar was getting too familiar."],["Wir wechseln die Perspektive. Sehr entschlossen.","A change of perspective. Very decisive."]]],
+  export: [[["Die Auswertung ist geöffnet.","The report is open."],["Hier findest du deine Auswertung.","You can review your report here."]],[["Zeit für Zahlen. Die tun wenigstens so, als wäre alles eindeutig.","Time for numbers. At least they pretend everything is clear."],["Die Auswertung wartet. Ausreden haben heute frei.","The report awaits. Excuses have the day off."]]],
+  ambient: [[["Ich behalte deine Einträge im Blick.","I’m keeping track of your entries."],["Hier findest du deine Arbeitstage im Überblick.","Your workdays are here at a glance."]],[["Ich sehe Papierkram. Er sieht mich zum Glück nicht.","I see paperwork. Luckily it doesn’t see me."],["Ich zähle Tage. Bürokratie nennt das vermutlich Strategie.","I count days. Bureaucracy probably calls it strategy."]]],
+  report: [[["Hier kannst du deine Einträge prüfen.","You can review your entries here."],["Die Auswertung fasst deine Einträge zusammen.","The report summarizes your entries."]],[["Zahlen in Reih und Glied. Fast schon verdächtig.","Numbers in formation. Almost suspiciously orderly."],["Die Statistik macht hier einen sehr beschäftigten Eindruck.","The report looks very busy indeed."]]],
+  undo: [[["Änderung rückgängig gemacht.","Change undone."],["Der vorherige Stand ist wiederhergestellt.","The previous state has been restored."]],[["Die Änderung hatte einen kurzen Auftritt.","That change had a short run."],["Zurück auf Anfang. Für diese Änderung jedenfalls.","Back to square one. For that change, anyway."]]],
+};
+const BERTA_TONE_GROUP = {
+  calendar: "navigation", config: "navigation", person: "navigation", period: "navigation", detail: "navigation",
+  detection: "profile", computers: "profile", workplaces: "profile", workdays: "profile",
+};
+const BERTA_PRIORITY = { navigation: 1, error: 2, success: 3 };
+const BERTA_EXTRA_LINES = {
+  factual: {
+    home_office: [
+      ["Dein Homeoffice-Tag ist erfasst.","Your home office day is recorded."],
+      ["Ein weiterer Tag im Homeoffice ist dokumentiert.","Another work-from-home day is on file."],
+      ["Alles gespeichert. Der Arbeitsort ist zugeordnet.","Saved. The workplace is assigned."],
+      ["Der Arbeitstag zu Hause ist jetzt berücksichtigt.","Your day working from home is now included."],
+      ["Deine Homeoffice-Erfassung wurde aktualisiert.","Your home office record is up to date."],
+    ],
+    office: [
+      ["Der Bürotag wurde im Kalender ergänzt.","The office day was added to the calendar."],
+      ["Deine Anwesenheit im Büro ist dokumentiert.","Your time at the office is recorded."],
+      ["Der Arbeitsort wurde entsprechend eingetragen.","The workplace was entered accordingly."],
+      ["Die Büroanwesenheit ist im Kalender hinterlegt.","Your office attendance is in the calendar."],
+      ["Dein Bürotag wurde erfolgreich übernommen.","Your office day was saved successfully."],
+    ],
+    office_and_home_office: [
+      ["Büro und Homeoffice wurden für diesen Tag erfasst.","Office and home office are recorded for this day."],
+      ["Beide Arbeitsorte sind dokumentiert.","Both workplaces are on record."],
+      ["Die Kombination beider Arbeitsorte ist gespeichert.","The combination of both workplaces is saved."],
+      ["Der Tag berücksichtigt jetzt Büro und Homeoffice.","The day now reflects office and home office."],
+    ],
+    vacation: [
+      ["Dein Urlaubstag ist eingetragen. Gute Erholung!","Your vacation day is recorded. Enjoy the break!"],
+      ["Die geplante Auszeit ist gespeichert.","Your planned time off is saved."],
+      ["Der Urlaub ist für den ausgewählten Zeitraum vorgemerkt.","Vacation is marked for the selected period."],
+      ["Deine freien Tage sind entsprechend gekennzeichnet.","Your days off are marked accordingly."],
+    ],
+    business_trip: [
+      ["Die Dienstreise wurde erfasst.","The business trip was recorded."],
+      ["Dein dienstlicher Reisetag ist dokumentiert.","Your business travel day is on file."],
+      ["Die Reise wurde deinem Arbeitskalender hinzugefügt.","The trip was added to your work calendar."],
+    ],
+    no_work: [
+      ["Der Tag wurde als arbeitsfrei markiert.","The day was marked as a day off."],
+      ["Für diesen Tag ist keine Arbeit erfasst.","No work is recorded for this day."],
+      ["Der ausgewählte Tag ist als arbeitsfrei hinterlegt.","The selected day is saved as a day off."],
+    ],
+    reversal: [
+      ["Der vorherige Zustand wurde wiederhergestellt.","The previous state was restored."],
+    ],
+    automatic: [
+      ["Die automatische Erfassung ist wieder zuständig.","Automatic detection is in charge again."],
+      ["Die automatische Erkennung wird wieder verwendet.","Automatic detection is being used again."],
+      ["Die manuelle Zuordnung wurde aufgehoben.","The manual assignment was cleared."],
+    ],
+    days: [
+      ["Die ausgewählten Kalendertage wurden aktualisiert.","The selected calendar days were updated."],
+      ["Alle Änderungen wurden gemeinsam übernommen.","All changes were applied together."],
+    ],
+    exportFile: [
+      ["Deine Auswertung steht zum Herunterladen bereit.","Your report is ready to download."],
+      ["Der Export wurde erfolgreich erstellt.","The export was created successfully."],
+    ],
+    pdf: [
+      ["Die PDF-Datei wurde für den Export vorbereitet.","The PDF was prepared for export."],
+    ],
+    csv: [
+      ["Die Tabellendaten stehen als CSV bereit.","The tabular data is ready as CSV."],
+    ],
+    txt: [
+      ["Die Textübersicht wurde erstellt.","The text summary was created."],
+    ],
+    profile: [
+      ["Deine Einstellungen wurden aktualisiert.","Your settings were updated."],
+      ["Das Arbeitsprofil ist auf dem neuesten Stand.","The work profile is up to date."],
+      ["Die Änderungen an deinem Arbeitsprofil sind gespeichert.","Changes to your work profile are saved."],
+      ["Deine Erfassungseinstellungen wurden aktualisiert.","Your detection settings were updated."],
+    ],
+    navigation: [
+      ["Die gewünschte Ansicht ist jetzt geöffnet.","The requested view is now open."],
+    ],
+    report: [
+      ["Die aktuelle Auswertung steht zur Ansicht bereit.","The current report is ready to view."],
+    ],
+    undo: [
+      ["Die letzte Änderung wurde zurückgenommen.","The last change was undone."],
+    ],
+    ambient: [
+      ["Ich behalte deine Einträge weiterhin im Blick.","I’ll keep an eye on your entries."],
+      ["Eine aktuelle Übersicht erleichtert die Steuererklärung.","An up-to-date overview makes tax time easier."],
+      ["Deine Arbeitstage sind hier übersichtlich dokumentiert.","Your workdays are clearly recorded here."],
+      ["Deine erfassten Tage bleiben jederzeit nachvollziehbar.","You can review your recorded days at any time."],
+    ],
+  },
+  cheeky: {
+    home_office: [
+      ["Stau auf dem Weg zur Kaffeemaschine gehabt?","Traffic on the way to the coffee machine?"],
+      ["Heute wieder mit Hausschuhen Karriere gemacht?","Climbing the career ladder in slippers again?"],
+      ["Der kürzeste Arbeitsweg ist eben der schönste.","The shortest commute is the sweetest."],
+      ["Hoffentlich hat der Kühlschrank dich nicht zu oft abgelenkt.","Hope the fridge wasn’t too distracting."],
+      ["Heute wieder vom Schlafzimmer direkt ins Management?","Straight from the bedroom to the boardroom again?"],
+      ["Dein Arbeitsweg passt vermutlich auf einen Bierdeckel.","Your commute could fit on a coaster."],
+      ["Die Kaffeemaschine ist heute wohl deine wichtigste Kollegin.","The coffee machine might be your most important colleague today."],
+    ],
+    office: [
+      ["Na, haben dich die Kollegen wiedererkannt?","Did your colleagues still recognize you?"],
+      ["Heute durfte die Büropflanze dich auch mal sehen.","Even the office plant got to see you today."],
+      ["Ein echter Bürotag! Ich bin fast beeindruckt.","A real office day! I’m almost impressed."],
+      ["Die Kaffeemaschine im Büro hatte dich bestimmt vermisst.","The office coffee machine must have missed you."],
+      ["Na, heute mal wieder echte Menschen statt Videokacheln?","Actual people instead of video tiles today?"],
+      ["Dein Bürostuhl hat bestimmt schon Entzugserscheinungen.","Your office chair was probably suffering withdrawal."],
+      ["Ich hoffe, du hast deinen Ausweis noch gefunden.","I hope you found your badge."],
+    ],
+    office_and_home_office: [
+      ["Zwei Arbeitsorte? Du kommst ja ganz schön rum.","Two workplaces? You get around."],
+      ["Erst Büro, dann Homeoffice. Abwechslung muss sein!","Office first, home office next. Variety is good!"],
+      ["Heute war wohl Arbeitsort-Hopping angesagt.","A spot of workplace hopping today."],
+      ["Zwei Arbeitsorte an einem Tag? Du bist ja kaum zu bremsen!","Two workplaces in a day? There’s no stopping you!"],
+      ["Erst pendeln, dann pantoffeln. Läuft!","Commute first, slippers second. Nicely done!"],
+    ],
+    vacation: [
+      ["Na endlich! Ich dachte schon, du arbeitest freiwillig.","At last! I was starting to think you worked for fun."],
+      ["Sonnencreme statt Tabellen? Gute Entscheidung.","Sunscreen instead of spreadsheets? Good call."],
+      ["Ich halte hier die Stellung. Du machst dir einen schönen Tag.","I’ll hold the fort. You go have a lovely day."],
+      ["Abwesenheitsnotiz an, gute Laune an!","Out-of-office on, good mood on!"],
+      ["Ich übernehme die Zahlen, du die Sonnenstunden.","I’ll take the numbers, you take the sunshine."],
+      ["Heute hat der Wecker hoffentlich auch Urlaub.","I hope the alarm clock is on vacation too."],
+    ],
+    business_trip: [
+      ["Berta bleibt hier, du darfst die Welt erkunden.","Berta stays here while you go explore the world."],
+      ["Hauptsache, du vergisst die Reisekosten nicht!","Just remember those travel expenses!"],
+      ["Einmal unterwegs sein und dafür bezahlt werden. Nicht schlecht!","Getting paid to go places. Not bad!"],
+      ["Neue Stadt, gleicher Kalender. Ich komme gedanklich mit!","New town, same calendar. I’m there in spirit!"],
+      ["Dienstreise eingetragen. Gute Fahrt und starken Kaffee!","Business trip logged. Safe travels and strong coffee!"],
+    ],
+    no_work: [
+      ["Heute wird also professionell entspannt?","So today you’re relaxing professionally?"],
+      ["Ein freier Tag. Der Kalender gönnt dir die Pause.","A day off. The calendar approves."],
+      ["Nichtstun ist auch eine Kunst.","Doing nothing is an art too."],
+      ["Heute steht Nichtstun ganz oben auf der To-do-Liste.","Doing nothing is at the top of today’s to-do list."],
+      ["Ein freier Tag? Ich gebe dir schriftlich frei!","A day off? You have my permission in writing!"],
+    ],
+    reversal: [
+      ["Ach, jetzt doch anders? Ich bin flexibel.","Changed your mind? I’m flexible."],
+      ["Einmal zurückspulen, bitte!","Rewind, please!"],
+      ["Kein Problem. Ich hab einen Rückwärtsgang.","No problem. I have a reverse gear."],
+    ],
+    automatic: [
+      ["Autopilot wieder eingeschaltet. Hände weg vom Kalender!","Autopilot is back on. Hands off the calendar!"],
+      ["Berta übernimmt wieder das Steuer. Wortwörtlich fast.","Berta’s back in the driver’s seat. Almost literally."],
+    ],
+    days: [
+      ["Großeinkauf im Kalender? Alles eingepackt!","A calendar shopping spree? All packed!"],
+      ["Gleich mehrere Tage auf einmal – du denkst ja in Serien!","Several days at once. You’re thinking in box sets!"],
+    ],
+    undo: [
+      ["Schwamm drüber! Ich hab's zurückgedreht.","Water under the bridge. I rolled it back."],
+      ["Ein Klick zurück in die Vergangenheit!","One click back to the past!"],
+    ],
+    exportFile: [
+      ["Frisch exportiert! Fast noch warm.","Freshly exported! Practically still warm."],
+      ["Ich liefere die Zahlen, du erntest den Ruhm.","I bring the numbers, you take the glory."],
+      ["Eine Datei voller Fleiß. Zumindest auf dem Papier.","A file full of hard work. On paper, anyway."],
+    ],
+    pdf: [
+      ["Frisch aus der digitalen Druckerei!","Fresh off the digital press!"],
+      ["Deine Arbeitstage haben sich für den roten Teppich herausgeputzt.","Your workdays dressed up for the red carpet."],
+    ],
+    csv: [
+      ["Spaltenweise gute Nachrichten!","Good news, one column at a time!"],
+      ["Die Zahlen stehen jetzt hübsch in Reih und Glied.","The numbers are all lined up nicely."],
+    ],
+    txt: [
+      ["Ganz ohne Schnickschnack. Die Zahlen sprechen für sich!","No frills. The numbers speak for themselves!"],
+      ["Schlicht, schnell und steuerbereit!","Simple, speedy and ready for tax time!"],
+    ],
+    profile: [
+      ["Neue Regeln? Ich lerne schnell!","New rules? I’m a fast learner!"],
+      ["Schon wieder Feintuning? Ich mag deinen Ehrgeiz.","More fine-tuning? I like your ambition."],
+      ["Einstellungen gespeichert. Ich bin bereit!","Settings saved. I’m ready!"],
+      ["Ein kleines Update für deine Arbeitswelt!","A little update for your working world!"],
+      ["Neue Einstellungen, neue Möglichkeiten. Ich bleibe dran!","New settings, new possibilities. I’ll keep up!"],
+    ],
+    navigation: [
+      ["Nächster Halt: eine andere Ansicht!","Next stop: another view!"],
+      ["Ich kenne hier inzwischen jeden Winkel.","I know every corner of this place by now."],
+    ],
+    report: [
+      ["Jetzt wird gezählt, was zählt!","Time to count what counts!"],
+      ["Zahlen können spannend sein. Ich gebe mein Bestes!","Numbers can be exciting. I’m doing my best!"],
+    ],
+    ambient: [
+      ["Ich bin übrigens nicht neugierig. Ich bin dateninteressiert.","I’m not nosy. I’m data-curious."],
+      ["Mein Traumjob? Maskottchen mit Gleitzeit.","My dream job? Mascot with flexible hours."],
+      ["Ich habe heute schon mehr Tage gezählt als Kaffee getrunken.","I’ve counted more days than I’ve had cups of coffee."],
+      ["Manche sammeln Briefmarken. Ich sammle Bürobesuche.","Some collect stamps. I collect office visits."],
+      ["Meine Lieblingszeit? Wenn alles richtig eingetragen ist.","My favorite time? When everything’s logged correctly."],
+      ["Ich bin zwar klein, aber mein Kalendergedächtnis ist riesig.","I may be small, but my calendar memory is huge."],
+      ["Andere haben einen Bürohund. Du hast mich.","Some people have an office dog. You have me."],
+    ],
+  },
+  wry: {
+    home_office: [
+      ["Beeindruckend. Du hast es bis zum Schreibtisch geschafft.","Impressive. You made it all the way to the desk."],
+      ["Homeoffice? Mutig, bei der Entfernung zur Couch.","Working from home? Brave, given the distance to the sofa."],
+      ["Die Pendlerpauschale für den Flur wird schwierig.","Claiming mileage for the hallway might be tricky."],
+      ["Hoffentlich war der Weg vom Bett nicht zu beschwerlich.","I hope the journey from bed wasn’t too strenuous."],
+      ["Die Hausschuhe haben heute wohl wieder Überstunden gemacht.","The slippers must have put in overtime again."],
+      ["Ich hoffe, du hast für den Weg zur Kaffeemaschine genug Pausen eingeplant.","I hope you scheduled enough breaks on the way to the coffee machine."],
+      ["Du hast heute also wieder den längsten Arbeitsweg der Welt vermieden.","You’ve dodged the world’s longest commute again."],
+      ["Die größte Herausforderung war vermutlich, den richtigen Stuhl zu finden.","The biggest challenge was probably finding the right chair."],
+      ["Homeoffice eingetragen. Der Berufsverkehr wird dich schmerzlich vermissen.","Home office recorded. Rush hour will miss you dearly."],
+      ["Ein weiterer Arbeitstag ohne Schuhe. Die Karriereleiter kennt keine Grenzen.","Another workday without shoes. The career ladder knows no bounds."],
+    ],
+    office: [
+      ["Ach, das Gebäude steht also tatsächlich noch.","Oh, so the building is still standing."],
+      ["Büro? Ich dachte, das wäre nur eine Legende.","The office? I thought it was an urban legend."],
+      ["Haben sie deinen Schreibtisch schon anderweitig vergeben?","Have they given your desk away yet?"],
+      ["Ein Bürotag. Soll ich einen Feiertag daraus machen?","An office day. Shall I declare a public holiday?"],
+      ["Ein Bürobesuch! Soll ich die Kollegen vorwarnen?","An office visit! Shall I warn your colleagues?"],
+      ["Dein Schreibtisch musste bestimmt erst entstaubt werden.","Your desk probably needed dusting first."],
+      ["Ich hoffe, du hast beim Betreten des Gebäudes keine Führung gebraucht.","I hope you didn’t need a guided tour when you got there."],
+      ["Deine Kollegen werden sich fragen, ob heute Besuchertag ist.","Your colleagues will wonder if it’s visiting day."],
+      ["Ein Bürotag. Das dürfte die Anwesenheitsstatistik ordentlich überraschen.","An office day. That should give the attendance figures a shock."],
+      ["Du warst tatsächlich vor Ort? Ich brauche einen Moment, um das zu verarbeiten.","You actually went in? Give me a moment to process that."],
+    ],
+    office_and_home_office: [
+      ["Konntest du dich mal wieder nicht entscheiden?","Couldn’t decide again?"],
+      ["Zwei Arbeitsorte und trotzdem nur ein Arbeitstag. Schade eigentlich.","Two workplaces and still only one workday. A shame, really."],
+      ["Du wechselst den Arbeitsort häufiger als andere ihre Meinung.","You change workplaces more often than some people change their minds."],
+      ["Ein Arbeitsort allein war dir wohl nicht kompliziert genug.","One workplace alone wasn’t complicated enough, evidently."],
+      ["Erst Büro, dann Homeoffice. Hauptsache, der Kalender kommt noch mit.","Office first, home office next. Let’s hope the calendar keeps up."],
+      ["Zwei Arbeitsorte. Für einen einzigen Tag erstaunlich viel Aufwand.","Two workplaces. A surprising amount of effort for one day."],
+      ["Du hast offenbar beschlossen, beide Kaffeemaschinen zu kontrollieren.","Apparently both coffee machines needed inspecting."],
+      ["Erst Büro, dann Homeoffice. Wenigstens war dein Kalender gut beschäftigt.","Office first, home office next. At least the calendar kept busy."],
+    ],
+    vacation: [
+      ["Schon wieder Urlaub? Dein Kalender lebt gefährlich.","Vacation again? Your calendar lives dangerously."],
+      ["Kaum hat man sich ans Arbeiten gewöhnt, ist schon wieder Pause.","Just as we get used to working, it’s time for another break."],
+      ["Urlaub eingetragen. Ich arbeite dann wohl allein weiter.","Vacation recorded. I suppose I’ll carry on alone."],
+      ["Du hast frei? Wie überraschend. Ich versuche, meine Begeisterung zu verbergen.","A day off? How surprising. I’ll try to contain my excitement."],
+      ["Der Kalender hat sich gerade erleichtert zurückgelehnt.","The calendar just leaned back in relief."],
+      ["Urlaub eingetragen. Dein Kalender hat sich vorsichtshalber hingesetzt.","Vacation recorded. Your calendar sat down, just in case."],
+      ["Ich sehe, deine Erholungsstrategie wird konsequent verfolgt.","I see the relaxation strategy is being pursued with dedication."],
+      ["Du machst Urlaub. Ich mache weiter. Irgendwie einseitig, findest du nicht?","You take a vacation. I carry on. A little one-sided, don’t you think?"],
+    ],
+    business_trip: [
+      ["Dienstreise? Dein Schreibtisch wird dich kaum vermissen.","Business trip? Your desk will barely miss you."],
+      ["Hoffentlich ist das Hotel organisierter als dein Kalender.","I hope the hotel is better organized than your calendar."],
+      ["Du nennst es Dienstreise, ich nenne es Büro mit Aussicht.","You call it a business trip. I call it an office with a view."],
+      ["Ein anderer Schreibtisch macht die Arbeit natürlich gleich aufregender.","A different desk makes work so much more exciting, obviously."],
+      ["Dienstreise? Na, hoffentlich gibt es wenigstens ordentlichen Kaffee.","Business trip? Let’s hope there’s decent coffee, at least."],
+      ["Ein Ortswechsel macht aus einer Besprechung noch kein Abenteuer.","A change of scenery doesn’t make a meeting an adventure."],
+      ["Dienstreise gespeichert. Hoffentlich war die Tagesordnung spannender als die Anreise.","Business trip saved. I hope the agenda was more exciting than the journey."],
+    ],
+    no_work: [
+      ["Nicht gearbeitet? Das trage ich natürlich ganz diskret ein.","No work? I’ll record that discreetly, of course."],
+      ["Ein Tag ohne Arbeit. Hoffentlich war das nicht zu anstrengend.","A day off. I hope it wasn’t too exhausting."],
+      ["Ich sehe schon: Der Kalender hat heute mehr geleistet.","I see the calendar put in more effort today."],
+      ["Heute also keine Arbeit. Ich dokumentiere diese Höchstleistung.","No work today. I’ll document this outstanding achievement."],
+      ["Ein freier Tag? Gut, dass wenigstens ich den Überblick behalte.","A day off? Good thing one of us is keeping track."],
+      ["Du hast heute nichts vor? Immerhin hast du es ordentlich dokumentiert.","Nothing planned today? At least it’s neatly documented."],
+      ["Ein freier Tag. Das wird deinen Schreibtisch schwer treffen.","A day off. Your desk will be devastated."],
+      ["Manche sammeln Überstunden. Du dokumentierst lieber die Gegenbewegung.","Some collect overtime. You prefer to document the reverse."],
+    ],
+    reversal: [
+      ["Du weißt schon, was du willst. Irgendwann bestimmt.","You know what you want. Eventually, I’m sure."],
+      ["Erst ändern, dann zurücknehmen. Mein Lieblingssport.","Change it, then undo it. My favorite sport."],
+      ["Ich hätte es ja gleich so gelassen, aber mich fragt keiner.","I’d have left it as it was, but nobody asks me."],
+    ],
+    automatic: [
+      ["Die Automatik übernimmt wieder. Sie war ohnehin geduldiger als ich.","Automatic detection is back. It was more patient than I am anyway."],
+      ["Du hast deine Meinung geändert? Das hätte ich jetzt wirklich nicht erwartet.","You changed your mind? I really didn’t see that coming."],
+      ["Die Automatik darf wieder arbeiten. Sie beschwert sich wenigstens nicht.","Automatic detection can get back to work. At least it doesn’t complain."],
+      ["Du überlässt die Entscheidung wieder mir? Ein seltener Moment der Vernunft.","You’re leaving the decision to me again? A rare moment of reason."],
+    ],
+    days: [
+      ["Gleich ein ganzer Stapel Änderungen. Du machst keine halben Sachen. Leider.","A whole stack of changes. You don’t do things by halves. Unfortunately."],
+      ["So viele Tage auf einmal? Ich hoffe, du weißt noch, welcher heute ist.","That many days at once? I hope you still know which one is today."],
+      ["So viele Einträge auf einmal. Hat sich da etwa etwas angesammelt?","So many entries at once. Has something been piling up?"],
+      ["Eine Sammeländerung. Offenbar war Aufschieben bisher die bevorzugte Methode.","A batch update. Apparently procrastination was the preferred method."],
+    ],
+    exportFile: [
+      ["So ordentlich sehen deine Arbeitstage sonst selten aus.","Your workdays rarely look this orderly."],
+      ["Die Zahlen sind fertig. Jetzt musst nur noch du fertig werden.","The numbers are ready. Now it’s your turn."],
+      ["Export erledigt. Das Finanzamt darf sich freuen. Vielleicht.","Export done. The tax office can rejoice. Perhaps."],
+      ["Eine wunderschöne Datei. Bürokratie kann so romantisch sein.","A beautiful file. Bureaucracy can be so romantic."],
+    ],
+    pdf: [
+      ["Ein PDF! Jetzt sieht sogar dein Papierkram professionell aus.","A PDF! Even your paperwork looks professional now."],
+      ["Die Datei ist fertig. Der schwierigste Teil bleibt wohl das Abschicken.","The file is ready. Sending it might still be the hard part."],
+      ["Jetzt sieht das Ganze immerhin offiziell aus.","At least it looks official now."],
+      ["Ein PDF macht aus Zahlen noch keine spannende Geschichte.","A PDF doesn’t turn numbers into a gripping story."],
+      ["Die Datei ist fertig. Ich hoffe, du hast einen ebenso guten Plan für den Rest.","The file is ready. I hope your plan for the rest is just as good."],
+    ],
+    csv: [
+      ["Eine CSV-Datei. Endlich darf Excel deine Entscheidungen beurteilen.","A CSV file. Finally Excel can judge your decisions."],
+      ["Ich habe alles ordentlich sortiert. Versuch bitte, es so zu lassen.","I sorted everything neatly. Please try to keep it that way."],
+      ["Endlich sind deine Arbeitstage wenigstens tabellarisch diszipliniert.","At least your workdays are well behaved in a spreadsheet."],
+      ["Eine CSV. Da kann man das Chaos wenigstens filtern.","A CSV. You can filter the chaos, at least."],
+    ],
+    txt: [
+      ["Eine Textdatei. Minimalismus oder fehlende Fantasie?","A text file. Minimalism or a lack of imagination?"],
+      ["Weniger Formatierung geht kaum. Aber immerhin sind die Zahlen drin.","Hardly any formatting. At least the numbers made it in."],
+      ["Eine Textdatei. Da hat sich die Designabteilung richtig ausgetobt.","A text file. The design department really went wild."],
+      ["Die Datei ist schlicht. Ich wollte gerade sagen: passend.","The file is plain. I was about to say: fitting."],
+    ],
+    profile: [
+      ["Die Einstellungen ändern sich häufiger als das Wetter.","The settings change more often than the weather."],
+      ["Schon wieder umgestellt? Langweilig wird es mit dir nicht.","More changes? Never a dull moment with you."],
+      ["Ich schreibe die Regeln mit Bleistift. Sicher ist sicher.","I write the rules in pencil. Better safe than sorry."],
+      ["Neue Einstellungen? Ich sollte mir langsam einen Radiergummi zulegen.","New settings? I should invest in an eraser."],
+      ["Kaum habe ich mir deine Regeln gemerkt, werden sie wieder geändert.","Just when I remember your rules, they change again."],
+      ["Noch eine Konfigurationsänderung. Ich halte den Bleistift schon bereit.","Another settings change. I’ve got the pencil ready."],
+      ["Dein Arbeitsprofil entwickelt sich offenbar zu einem Langzeitprojekt.","Your work profile is turning into a long-term project."],
+    ],
+    navigation: [
+      ["Schon wieder woanders? Du bist heute aber entscheidungsfreudig.","Somewhere else already? You’re very decisive today."],
+      ["Ein weiterer Klick. Ich hoffe, wir kommen irgendwann auch irgendwo an.","Another click. I hope we get somewhere eventually."],
+      ["Du suchst noch? Ich hätte die Ansicht längst gefunden.","Still looking? I’d have found the view by now."],
+      ["Schon wieder ein anderer Bereich. Ich hoffe, wir haben einen Plan.","Yet another section. I hope we have a plan."],
+    ],
+    export: [
+      ["Jetzt wird abgerechnet. Ich hoffe, du bist auf die Zahlen vorbereitet.","Time to settle the score. I hope you’re ready for the numbers."],
+      ["Die Statistik ist geöffnet. Sie verspricht, nicht über dich zu urteilen. Ich schon.","The report is open. It promises not to judge you. I make no such promise."],
+    ],
+    report: [
+      ["So viele Zahlen. Und trotzdem steht nirgendwo, wie fleißig ich bin.","So many numbers. And not one says how hard I work."],
+      ["Die Statistik lügt nicht. Das macht sie gelegentlich unangenehm.","Statistics don’t lie. Occasionally that’s inconvenient."],
+      ["Die Zahlen sind da. Sie haben um ein vertrauliches Gespräch gebeten.","The numbers are in. They’ve asked for a private word."],
+      ["Eine beeindruckende Statistik. Zumindest in Sachen Tabellenumfang.","An impressive report. At least in terms of table size."],
+    ],
+    undo: [
+      ["Die Änderung ist weg. Sie hatte ohnehin keine große Zukunft.","The change is gone. It never had much of a future anyway."],
+      ["Rückgängig gemacht. Ein kurzer, aber intensiver Ausflug in die Entscheidungsfindung.","Undone. A brief but intense journey into decision-making."],
+      ["Eine weitere Entscheidung, die ihre Probezeit nicht überstanden hat.","Another decision that didn’t make it through probation."],
+      ["Zurückgenommen. Dein Kalender ist inzwischen einiges gewohnt.","Undone. Your calendar is used to quite a lot by now."],
+    ],
+    ambient: [
+      ["Ich wollte gerade produktiv sein. Dann kamst du.","I was just about to be productive. Then you arrived."],
+      ["Dein Kalender und ich haben einiges zu besprechen.","Your calendar and I have a few things to discuss."],
+      ["Ich habe schon wieder mitgezählt. Einer muss es ja tun.","I’ve been counting again. Someone has to."],
+      ["Du klickst, ich denke. Faire Arbeitsteilung, oder?","You click, I think. Fair division of labor, right?"],
+      ["Ich zähle deine Arbeitstage. Du könntest wenigstens so tun, als wäre das spannend.","I count your workdays. You could at least pretend it’s exciting."],
+      ["Manchmal frage ich mich, wer hier eigentlich wen beschäftigt.","Sometimes I wonder who’s keeping whom busy."],
+      ["Ich habe heute schon mehr gezählt, als du vermutlich ahnst.","I’ve already counted more today than you probably realize."],
+      ["Mein Kalender ist ordentlich. Über deinen reden wir später.","My calendar is tidy. We’ll talk about yours later."],
+      ["Ich wollte gerade Pause machen. Aber irgendwer muss hier schließlich arbeiten.","I was about to take a break. But someone has to work around here."],
+      ["Die Steuererklärung erledigt sich nicht von allein. Leider habe ich das auch schon bemerkt.","Tax returns don’t do themselves. I’ve noticed that too, unfortunately."],
+      ["Ich bin nur eine kleine Uhr. Trotzdem läuft hier ohne mich wenig.","I’m just a little clock. Still, not much runs around here without me."],
+      ["Du schaust schon wieder nach deinen Arbeitstagen? Ich fühle mich beobachtet.","Checking your workdays again? I feel watched."],
+      ["Manche nennen es Organisation. Ich nenne es Schadensbegrenzung.","Some call it organization. I call it damage control."],
+      ["Ich hoffe, du bist mit deinem Kalender zufrieden. Ich arbeite noch daran.","I hope you’re happy with your calendar. I’m still working on mine."],
+      ["Du hast geklickt. Ich habe gerechnet. Wir sind ein großartiges Team. Angeblich.","You clicked. I calculated. We’re a great team. Allegedly."],
+      ["Mein Humor ist trocken. Genau wie manche deiner Statistiken.","My humor is dry. Much like some of your statistics."],
+      ["Ich könnte jetzt etwas Nettes sagen. Aber wir haben doch Hämisch eingestellt.","I could say something nice. But you did select Sarcastic."],
+      ["Manchmal glaube ich, mein größter Job ist es, deine Entscheidungen zu kommentieren.","Sometimes I think my main job is commenting on your decisions."],
+    ],
+  },
+};
+const BERTA_NAVIGATION_EVENTS = new Set(["calendar", "config", "person", "period", "detail"]);
+const BERTA_EXPORT_EVENTS = new Set(["pdf", "csv", "txt", "html"]);
+const STEUERTAGE_WEBSITE = "https://mongrelx15.github.io/Steuertage/";
+const STEUERTAGE_SETUP = STEUERTAGE_WEBSITE + "setup.html";
+const bertaMix = (from, to, amount) => from + (to - from) * amount;
+const bertaCurveMidpoint = (start, control, end) => (start + 2 * control + end) / 4;
+const bertaEase = value => value * value * (3 - 2 * value);
+
+// Share rotation across panel and mascot recreation in this browser page.
+const bertaRotations = new Map();
+
+function nextBertaLine(rotation, group, lines, localize) {
+  const available = new Map(lines.map(line => [line[0], line]));
+  if (!available.size) return;
+  let bag = rotation.groups.get(group);
+  if (!bag) {
+    bag = { known: new Set(), remaining: [], last: null };
+    rotation.groups.set(group, bag);
+  }
+  bag.remaining = bag.remaining.filter(key => available.has(key));
+  const added = [...available.keys()].filter(key => !bag.known.has(key));
+  bag.known = new Set(available.keys());
+  const refill = added.length ? added : !bag.remaining.length ? [...available.keys()] : [];
+  for (const key of refill) {
+    const index = Math.floor(Math.random() * (bag.remaining.length + 1));
+    bag.remaining.splice(index, 0, key);
+  }
+  const different = key => localize(...available.get(key)) !== rotation.last;
+  let index = bag.remaining.findIndex(key => key !== bag.last && different(key));
+  if (index < 0) index = bag.remaining.findIndex(key => key !== bag.last);
+  const key = bag.remaining.splice(Math.max(0, index), 1)[0];
+  bag.last = key;
+  rotation.last = localize(...available.get(key));
+  return rotation.last;
+}
+
+class BertaFace {
+  constructor(overlay, markup) {
+    this.overlay = overlay;
+    this.markup = markup;
+    this.motion = matchMedia("(prefers-reduced-motion: reduce)");
+  }
+
+  resetFace() {
+    cancelAnimationFrame(this.frame);
+    cancelAnimationFrame(this.gazeFrame);
+    this.pausedAt = null;
+    this.pausedDuration = 0;
+    this.frame = this.gazeFrame = null;
+    this.morphTick = this.gazeTick = null;
+    this.gazeX = this.gazeY = this.targetX = this.targetY = 0;
+    this.angle = 0;
+    this.spinning = false;
+    this.target = "clock";
+    this.coords = BERTA_FACES.clock;
+    this.widths = [13.5, 13.5, 13.5];
+    this.overlay.replaceChildren();
+    this.face = this.paths = null;
+  }
+
+  ensureFace() {
+    if (this.face) return;
+    this.overlay.innerHTML = this.markup;
+    this.face = this.overlay.querySelector("[data-face]");
+    this.paths = [...this.face.children];
+  }
+
+  faceWidths(mood) {
+    return mood === "clock" ? [13.5, 13.5, 13.5]
+      : BERTA_SLIM_EXPRESSIONS.has(mood) ? [6, 6, 6] : BERTA_DEFAULT_STROKES;
+  }
+
+  morph(mood, done) {
+    if (this.motion.matches) return this.reset();
+    if (this.target === mood && !done) return;
+    cancelAnimationFrame(this.frame);
+    this.ensureFace();
+    const from = this.coords;
+    const widths = this.widths;
+    const initialAngle = this.angle;
+    const spin = this.spinning = this.target === "clock" || mood === "clock" || this.spinning;
+    const endAngle = spin ? 360 : 0;
+    this.target = mood;
+    if (mood === "clock") this.setGaze(0, 0);
+    const targetWidths = this.faceWidths(mood);
+    const duration = spin ? 2050 : mood === "blink" ? 120 : 360;
+    const start = performance.now() - this.pausedDuration;
+    const tick = now => {
+      if (this.morphTick !== tick || this.pausedAt !== null) return;
+      if (this.motion.matches) return this.reset();
+      const progress = Math.min(1, Math.max(0, (now - this.pausedDuration - start) / duration));
+      const drift = bertaEase(progress);
+      const blend = spin ? bertaEase(Math.min(1, Math.max(0, (drift - .08) / .84))) : drift;
+      this.angle = progress === 1 ? 0 : bertaMix(initialAngle, endAngle, drift);
+      this.coords = from.map((line, i) => line.map((value, j) => bertaMix(value, BERTA_FACES[mood][i][j], blend)));
+      this.widths = widths.map((value, i) => bertaMix(value, targetWidths[i], blend));
+      this.draw();
+      if (progress < 1) this.frame = requestAnimationFrame(tick);
+      else {
+        this.frame = this.morphTick = null;
+        this.spinning = false;
+        if (mood === "clock") {
+          this.overlay.replaceChildren();
+          this.face = this.paths = null;
+        }
+        done?.();
+      }
+    };
+    this.morphTick = tick;
+    tick(performance.now());
+  }
+
+  setGaze(x, y) {
+    this.targetX = x;
+    this.targetY = y;
+    if (this.pausedAt !== null || this.gazeTick || (x === this.gazeX && y === this.gazeY)) return;
+    let previous = performance.now() - this.pausedDuration;
+    const tick = now => {
+      if (this.gazeTick !== tick || this.pausedAt !== null) return;
+      if (this.motion.matches) return this.reset();
+      const step = 1 - Math.exp(-Math.max(0, now - this.pausedDuration - previous) / 52);
+      previous = now - this.pausedDuration;
+      const ease = (value, target) => Math.abs(value - target) < .003 ? target : bertaMix(value, target, step);
+      this.gazeX = ease(this.gazeX, this.targetX);
+      this.gazeY = ease(this.gazeY, this.targetY);
+      if (this.overlay.firstChild) this.draw();
+      if (this.gazeX === this.targetX && this.gazeY === this.targetY) this.gazeFrame = this.gazeTick = null;
+      else this.gazeFrame = requestAnimationFrame(tick);
+    };
+    this.gazeTick = tick;
+    this.gazeFrame = requestAnimationFrame(tick);
+  }
+
+  // Berta’s spherical projection and Bézier sampling come from pages/js/mascot.js.
+  draw() {
+    const x = this.gazeX;
+    const y = this.gazeY;
+    const yaw = x * 42 * Math.PI / 180;
+    const pitch = y * 28 * Math.PI / 180;
+    const cosYaw = Math.cos(yaw);
+    const sinYaw = Math.sin(yaw);
+    const cosPitch = Math.cos(pitch);
+    const sinPitch = Math.sin(pitch);
+    const shiftX = x * 2.6;
+    const shiftY = y * 1.8;
+    this.face.setAttribute("transform", `rotate(${this.angle} 127 137)`);
+
+    // Lift each point of the original Bézier onto the same sphere before rotating it.
+    const rotatePoint = (px, py) => {
+      const u = px - 127;
+      const v = py - 137;
+      const depth = Math.sqrt(Math.max(0, 58 ** 2 - u ** 2 - v ** 2));
+      const turnedDepth = depth * cosYaw - u * sinYaw;
+      return [127 + u * cosYaw + depth * sinYaw + shiftX,
+        137 + v * cosPitch + turnedDepth * sinPitch + shiftY,
+        turnedDepth * cosPitch - v * sinPitch];
+    };
+
+    this.paths.forEach((path, index) => {
+      const [sx,sy,cx,cy,ex,ey] = this.coords[index];
+      let width = this.widths[index];
+      let d = `M${sx} ${sy}Q${cx} ${cy} ${ex} ${ey}`;
+      if ((x || y) && index === 2) {
+        // Project the mouth's center onto the sphere, then foreshorten its curve
+        // locally so larger gaze angles cannot invert the smile.
+        const mx = bertaCurveMidpoint(sx, cx, ex);
+        const my = bertaCurveMidpoint(sy, cy, ey);
+        const [px, py] = rotatePoint(mx, my);
+        const mouthPoint = (u, v) => {
+          const offset = u - mx;
+          return `${px + offset * cosYaw} ${py + (v - my) * cosPitch - offset * sinYaw * sinPitch}`;
+        };
+        d = `M${mouthPoint(sx, sy)}Q${mouthPoint(cx, cy)} ${mouthPoint(ex, ey)}`;
+      } else if (x || y) {
+        const point = t => {
+          const i = 1 - t;
+          return rotatePoint(i * i * sx + 2 * i * t * cx + t * t * ex,
+            i * i * sy + 2 * i * t * cy + t * t * ey);
+        };
+        let [leftX, leftY] = point(0);
+        d = `M${leftX} ${leftY}`;
+        // Four short quadratic segments capture curvature through the turn.
+        for (let segment = 0; segment < 4; segment++) {
+          const [mx, my] = point((segment + .5) / 4);
+          const [rightX, rightY] = point((segment + 1) / 4);
+          d += `Q${2 * mx - (leftX + rightX) / 2} ${2 * my - (leftY + rightY) / 2} ${rightX} ${rightY}`;
+          leftX = rightX;
+          leftY = rightY;
+        }
+        // Modulate stroke thickness by the change in depth of the surface normal.
+        const neutralDepth = Math.sqrt(58 ** 2 - (bertaCurveMidpoint(sx, cx, ex) - 127) ** 2
+          - (bertaCurveMidpoint(sy, cy, ey) - 137) ** 2);
+        width *= Math.max(.28, Math.min(1.12, point(.5)[2] / neutralDepth));
+      }
+      path.setAttribute("d", d);
+      path.setAttribute("stroke-width", width);
+    });
+  }
+}
+
+class BertaPreview extends BertaFace {
+  constructor(element) {
+    super(element.querySelector("[data-berta-preview-face]"), BERTA_PREVIEW_MARKUP);
+    this.element = element;
+    this.resetFace();
+  }
+
+  show(mode) {
+    if (this.mode === mode) return;
+    const initial = this.mode === undefined;
+    this.mode = mode;
+    const expressions = BERTA_PREVIEW_EXPRESSIONS[mode];
+    if (initial || this.motion.matches) {
+      this.reset();
+      return;
+    }
+    const [first, last] = expressions;
+    this.morph(first, last ? () => this.morph(last) : undefined);
+  }
+
+  reset() {
+    this.resetFace();
+    const mood = BERTA_PREVIEW_EXPRESSIONS[this.mode].at(-1);
+    if (mood === "clock") return;
+    this.target = mood;
+    this.coords = BERTA_FACES[mood];
+    this.widths = this.faceWidths(mood);
+    this.ensureFace();
+    this.draw();
+  }
+}
+
+class HeaderBerta extends BertaFace {
+  constructor(panel, button, speech) {
+    super(button.querySelector("[data-berta-face]"), BERTA_MARKUP);
+    this.panel = panel;
+    this.button = button;
+    this.speech = speech;
+    this.mobile = speech === null;
+    this.listeners = new AbortController();
+    const options = { signal: this.listeners.signal };
+    this.reset();
+    this.motion.addEventListener("change", () => {
+      this.reset();
+      this.updateVisibility();
+    }, options);
+    document.addEventListener("visibilitychange", () => this.updateVisibility(), options);
+    if (!this.mobile) {
+      panel.addEventListener("pointermove", event => this.lookAt(event), { ...options, passive: true });
+      panel.addEventListener("pointerleave", () => this.setGaze(0, 0), options);
+    }
+    button.addEventListener("click", () => {
+      if (this.motion.matches) this.reset();
+      else this.wake(true);
+    }, options);
+    this.observer = new IntersectionObserver(([entry]) => {
+      if (this.listeners.signal.aborted) return;
+      this.visible = entry.isIntersecting;
+      this.updateVisibility();
+    });
+    this.observer.observe(button);
+  }
+
+  updateVisibility() {
+    const now = performance.now();
+    if (!this.visible || document.hidden) {
+      if (this.pausedAt !== null) return;
+      this.pausedAt = now;
+      cancelAnimationFrame(this.frame);
+      cancelAnimationFrame(this.gazeFrame);
+      this.frame = this.gazeFrame = null;
+      for (const name of BERTA_TIMERS) {
+        const timer = this[name];
+        if (!timer) continue;
+        clearTimeout(timer.id);
+        timer.remaining = Math.max(0, timer.deadline - now);
+        timer.id = null;
+      }
+      return;
+    }
+    if (this.pausedAt !== null) {
+      this.pausedDuration += now - this.pausedAt;
+      this.pausedAt = null;
+      for (const name of BERTA_TIMERS) if (this[name]) this.armTimer(name);
+      if (this.morphTick) this.frame = requestAnimationFrame(this.morphTick);
+      if (this.gazeTick) this.gazeFrame = requestAnimationFrame(this.gazeTick);
+      else this.setGaze(this.targetX, this.targetY);
+    }
+    if (!this.started && !this.motion.matches) {
+      this.started = true;
+      this.rest(...(this.mobile ? [5000, 12000] : [3000, 8000]));
+    }
+    const pending = this.pendingReaction;
+    this.pendingReaction = null;
+    if (pending && now <= pending.expires && pending.valid()) this.presentReaction(pending);
+  }
+
+  scheduleTimer(name, callback, remaining) {
+    this.clearTimer(name);
+    this[name] = { callback, remaining, id: null };
+    if (this.pausedAt === null) this.armTimer(name);
+  }
+
+  armTimer(name) {
+    const timer = this[name];
+    timer.deadline = performance.now() + timer.remaining;
+    const id = setTimeout(() => {
+      if (this[name] !== timer || timer.id !== id || this.pausedAt !== null) return;
+      this[name] = null;
+      timer.callback();
+    }, timer.remaining);
+    timer.id = id;
+  }
+
+  clearTimer(name) {
+    clearTimeout(this[name]?.id);
+    this[name] = null;
+  }
+
+  reset() {
+    for (const name of BERTA_TIMERS) this.clearTimer(name);
+    this.resetFace();
+    this.started = false;
+    this.reaction = this.pendingReaction = null;
+    this.lastPointerMove = -Infinity;
+    if (this.speech) this.speech.textContent = "";
+  }
+
+  destroy() {
+    this.listeners.abort();
+    this.observer.disconnect();
+    this.reset();
+  }
+
+  rest(minimum, maximum) {
+    this.scheduleTimer("cycleTimer", () => this.wake(), bertaMix(minimum, maximum, Math.random()));
+  }
+
+  wake(clicked = false) {
+    if (!this.visible || document.hidden || this.motion.matches || this.reaction) return;
+    if (this.target === "clock") {
+      this.scheduleTimer("cycleTimer", () => this.returnToLogo(), bertaMix(150000, 240000, Math.random()));
+      this.scheduleSpeech(12000, 24000);
+    }
+    if (clicked) {
+      const speakAfterMorph = this.target === "clock" || this.spinning;
+      this.react(this.lastExpression === "wink" ? "happy" : "wink",
+        speakAfterMorph ? () => this.say() : undefined);
+      if (!speakAfterMorph) this.say();
+      this.scheduleSpeech();
+    } else {
+      this.morph("smile");
+      this.scheduleIdle();
+    }
+  }
+
+  chooseExpression() {
+    const speaking = Boolean(this.speech?.textContent);
+    const choices = BERTA_EXPRESSIONS.filter(mood => mood !== this.lastExpression && !(speaking && mood === "surprise"));
+    return choices[Math.floor(Math.random() * choices.length)];
+  }
+
+  returnToLogo() {
+    this.clearTimer("ambientSpeechTimer");
+    // A due cycle leaves its timer empty until the current line has finished.
+    if (this.speechTimer || this.reaction) return;
+    this.clearTimer("blinkTimer");
+    this.clearTimer("lookTimer");
+    if (this.speech) this.speech.textContent = "";
+    this.morph("clock");
+    // Include the return morph before holding the original artwork for 4–8 seconds.
+    this.rest(6050, 10050);
+  }
+
+  react(mood, ready, finished) {
+    this.clearTimer("blinkTimer");
+    this.lastExpression = mood;
+    this.morph(mood, () => {
+      const hold = mood === "blink" ? 130 : 650;
+      this.scheduleTimer("blinkTimer", () => {
+        this.morph("smile");
+        this.scheduleIdle();
+        finished?.();
+      }, hold);
+      ready?.();
+    });
+  }
+
+  scheduleIdle() {
+    this.scheduleTimer("blinkTimer", () => {
+      if (Math.random() < .6) {
+        this.react("blink");
+        return;
+      }
+      this.react(this.chooseExpression());
+      if (performance.now() - this.lastPointerMove > 3000) {
+        const direction = Math.random() < .5 ? -1 : 1;
+        this.setGaze(direction * bertaMix(.16, .36, Math.random()), bertaMix(-.18, .18, Math.random()));
+        this.scheduleTimer("lookTimer", () => this.setGaze(0, 0), bertaMix(650, 1400, Math.random()));
+      }
+    }, bertaMix(4100, 8500, Math.random()));
+  }
+
+  respond(key, kind, valid) {
+    if (this.motion.matches || !Object.hasOwn(BERTA_REACTIONS, key)) return;
+    const now = performance.now();
+    const priority = BERTA_PRIORITY[kind];
+    const visible = this.visible && !document.hidden && this.pausedAt === null;
+    if (kind === "navigation" &&
+        (!visible || this.speechTimer || now - (this.lastContextAt ?? -Infinity) < 75000 || Math.random() >= .12)) return;
+    const current = this.pendingReaction?.expires >= now && this.pendingReaction.valid()
+      ? this.pendingReaction : this.reaction;
+    if (priority < (current?.priority ?? 0) ||
+        (this.lastContextKey === key && now - this.lastContextAt < 3000)) return;
+
+    const response = { key, priority, time: now, expires: now + 12000, valid };
+    this.lastContextKey = key;
+    this.lastContextAt = now;
+    if (visible) this.presentReaction(response);
+    else this.pendingReaction = response;
+  }
+
+  presentReaction(response) {
+    if (this.motion.matches) return;
+    const [mood] = BERTA_REACTIONS[response.key];
+    // Keep an in-progress logo morph. Its completion will use the latest result.
+    if (this.spinning && this.reaction && !this.reaction.started) {
+      this.reaction = response;
+      return;
+    }
+    this.reaction = response;
+    this.clearTimer("speechTimer");
+    if (this.speech) this.speech.textContent = "";
+    if (this.target === "clock" || !this.cycleTimer) {
+      this.scheduleTimer("cycleTimer", () => this.returnToLogo(), bertaMix(150000, 240000, Math.random()));
+    }
+    let active;
+    const finish = () => {
+      if (this.reaction !== active) return;
+      this.reaction = null;
+      if (!this.cycleTimer) this.returnToLogo();
+    };
+    this.react(mood, () => {
+      active = this.reaction;
+      active.started = true;
+      if (!active.valid()) {
+        finish();
+        return;
+      }
+      const [expression, ...lines] = BERTA_REACTIONS[active.key];
+      if (expression !== mood) this.morph(expression);
+      if (this.speech) this.writeSpeech(this.linesFor(active.key, lines), finish, active.key);
+    }, this.speech ? undefined : finish);
+    this.scheduleSpeech();
+  }
+
+  scheduleSpeech(minimum = 55000, maximum = 90000) {
+    if (!this.speech || !this.cycleTimer) return;
+    this.scheduleTimer("ambientSpeechTimer", () => {
+      if (this.motion.matches) return this.reset();
+      const report = this.panel._tab === "export";
+      const group = report ? "report" : "ambient";
+      this.say(this.linesFor(group, report ? BERTA_REPORT_LINES : BERTA_LINES), group);
+      this.scheduleSpeech();
+    }, bertaMix(minimum, maximum, Math.random()));
+  }
+
+  linesFor(key, fallback) {
+    const group = BERTA_TONE_GROUP[key] || key;
+    const tones = BERTA_TONES[group];
+    const base = (this.personality === "factual" ? tones?.[0] :
+      this.personality === "wry" ? tones?.[1] : undefined) ?? fallback;
+    const additions = BERTA_EXTRA_LINES[this.personality];
+    if (!additions) return base;
+    const shared = BERTA_EXPORT_EVENTS.has(key) ? additions.exportFile :
+      key === "undo" || key === "automatic" ? additions.reversal : undefined;
+    const extra = BERTA_NAVIGATION_EVENTS.has(key) ? additions.navigation : additions[group];
+    return [...base, ...(shared || []), ...(extra || [])];
+  }
+
+  say(lines = this.linesFor("ambient", BERTA_LINES), group = "ambient") {
+    if (!this.speech || !this.cycleTimer || this.target === "clock" || this.spinning || this.motion.matches || this.reaction) return;
+    if (["surprise", "pondering", "sad"].includes(this.target)) {
+      this.morph("smile");
+      this.scheduleIdle();
+    }
+    this.writeSpeech(lines, undefined, group);
+  }
+
+  writeSpeech(lines, finished, event) {
+    const user = this.panel._activeUserId;
+    let rotation = user ? bertaRotations.get(user) : this.rotation;
+    if (!rotation) {
+      rotation = { groups: new Map(), last: null };
+      if (user) bertaRotations.set(user, rotation);
+      else this.rotation = rotation;
+    }
+    const toneGroup = BERTA_TONE_GROUP[event] || event;
+    const shared = this.personality !== "cheeky" && Object.hasOwn(BERTA_TONES, toneGroup);
+    const group = this.personality + ":" + (shared ? toneGroup : event);
+    const text = nextBertaLine(rotation, group, lines, (de, en) => this.panel._settingsText(de, en));
+    if (text === undefined) { finished?.(); return; }
+    this.clearTimer("speechTimer");
+    let count = 1;
+    const type = () => {
+      this.speech.textContent = text.slice(0, count++);
+      if (count <= text.length) this.scheduleTimer("speechTimer", type, text[count - 2] === " " ? 64 : 34);
+      else this.scheduleTimer("speechTimer", () => {
+        this.speech.textContent = "";
+        if (finished) finished();
+        else if (!this.cycleTimer) this.returnToLogo();
+      }, 3400);
+    };
+    type();
+  }
+
+  lookAt(event) {
+    if (event.pointerType === "touch" || this.target === "clock" || this.angle || !this.visible) return;
+    this.lastPointerMove = performance.now();
+    this.clearTimer("lookTimer");
+    const { left, top, width, height } = this.button.getBoundingClientRect();
+    const bounds = this.panel.getBoundingClientRect();
+    const x = left + width / 2;
+    const y = top + height / 2;
+    const limit = value => Math.max(-1, Math.min(1, value));
+    this.setGaze(
+      limit((event.clientX - x) / Math.max(x - bounds.left, bounds.right - x, 1)),
+      limit((event.clientY - y) / Math.max(y - bounds.top, bounds.bottom - y, 1)),
+    );
+  }
+
+
+}
 
 class SteuertagePanel extends HTMLElement {
   constructor() {
@@ -484,11 +1472,18 @@ class SteuertagePanel extends HTMLElement {
     const connection = this._hass?.connection;
     if (!user || !connection || !(FRONTEND_VERSION || this._panel?.config?.version)) return;
     if (this._appearance?.user === user && this._appearance.connection === connection) return;
-    const state = { user, connection, mode: "standard", pending: true };
+    if (this._appearance && this._appearance.user !== user) {
+      this._berta?.destroy();
+      this._berta = null;
+      this._bertaPreview?.resetFace();
+      this._bertaPreview = null;
+    }
+    const state = { user, connection, mode: "standard", berta: "cheeky", pending: true };
     this._appearance = state;
     const update = (result, failed = false) => {
       if (this._appearance !== state) return;
       state.mode = CONTRAST_LEVELS.includes(result?.contrast) ? result.contrast : "standard";
+      state.berta = BERTA_PERSONALITIES.includes(result?.berta) ? result.berta : "cheeky";
       state.pending = false;
       state.error = failed;
       this._applyHomeAssistantTheme();
@@ -522,6 +1517,26 @@ class SteuertagePanel extends HTMLElement {
     }
   }
 
+  async _setBertaPersonality(mode) {
+    const state = this._appearance;
+    if (!state || state.pending || state.bertaSaving || state.berta === mode || !BERTA_PERSONALITIES.includes(mode)) return;
+    const previous = state.berta;
+    state.berta = mode;
+    state.bertaSaving = true;
+    state.bertaError = false;
+    this._render();
+    try {
+      const result = await state.connection.sendMessagePromise({ type: "steuertage/appearance", berta: mode });
+      if (result?.berta !== mode) throw new Error("Berta preference was not saved");
+    } catch {
+      state.berta = previous;
+      state.bertaError = true;
+    } finally {
+      state.bertaSaving = false;
+      if (state === this._appearance) this._render();
+    }
+  }
+
   set narrow(value) {
     this._narrow = value;
     this._render();
@@ -538,9 +1553,16 @@ class SteuertagePanel extends HTMLElement {
   }
 
   _calendarEntities() {
-    return Object.values(this._hass?.states || {})
-      .filter((item) => item.entity_id.startsWith("calendar.") &&
-        item.attributes.worklog_person_entity)
+    const states = Object.values(this._hass?.states || {});
+    const liveByEntry = new Map(states.filter(item => item.entity_id.startsWith("sensor.") &&
+      item.state !== "unavailable" && item.attributes.worklog_live_diagnostics)
+      .map(item => [item.attributes.worklog_entry_id, item.attributes.worklog_live_diagnostics]));
+    return states
+      .filter(item => item.entity_id.startsWith("calendar.") && item.attributes.worklog_person_entity)
+      .map(item => {
+        const live = liveByEntry.get(item.attributes.worklog_entry_id);
+        return live ? { ...item, attributes: { ...item.attributes, ...live } } : item;
+      })
       .sort((a, b) =>
         (a.attributes.worklog_person_name || a.entity_id).localeCompare(
           b.attributes.worklog_person_name || b.entity_id,
@@ -562,6 +1584,8 @@ class SteuertagePanel extends HTMLElement {
   }
 
   _setCalendarSelection(id) {
+    if (this._calendarEntityId !== id) this._bertaViewScope = Symbol();
+    this._pendingExportPerson = null;
     this._calendarEntityId = id;
     this._calendarRequest = null;
     this._loadedCalendarYear = "";
@@ -593,7 +1617,9 @@ class SteuertagePanel extends HTMLElement {
       arrow("left", this._settingsText("Weitere Personen links", "More people to the left"), "‹") +
       "<div class='person-tabs' role='group' aria-label='" + label + "'>" + ordered.map(item =>
       "<button type='button' class='person-tab' data-calendar='" + item.entity_id + "' aria-pressed='" +
-      (item.entity_id === this._calendarEntityId) + "'>" + this._escape(this._calendarLabel(item)) + "</button>"
+      (item.entity_id === this._calendarEntityId) + "'" +
+      (item.entity_id === this._pendingExportPerson ? " aria-busy='true'" : "") +
+      ">" + this._escape(this._calendarLabel(item)) + "</button>"
     ).join("") + "</div>" +
       arrow("right", this._settingsText("Weitere Personen rechts", "More people to the right"), "›") +
       "</div>";
@@ -844,17 +1870,22 @@ class SteuertagePanel extends HTMLElement {
       "</tbody></table></div></div></details>";
   }
 
+  async _requestHistoricalSites(person) {
+    const result = await this._hass.connection.sendMessagePromise({
+      type: "steuertage/historical_office_sites", person_entity: person,
+    });
+    return { person, ...result };
+  }
+
   async _loadHistoricalSites() {
     const person = this._calendarEntity()?.attributes?.worklog_person_entity;
     if (!person || !this._hass.user?.is_admin || this._historicalSites?.person === person || this._historicalRequest?.person === person) return;
     const request = { person, user: this._activeUserId };
     this._historicalRequest = request;
     try {
-      const result = await this._hass.connection.sendMessagePromise({
-        type: "steuertage/historical_office_sites", person_entity: person,
-      });
+      const result = await this._requestHistoricalSites(person);
       if (this._historicalRequest !== request || this._activeUserId !== request.user) return;
-      this._historicalSites = { person, ...result };
+      this._historicalSites = result;
       if (this._tab === "export") this._render();
     } catch {
       if (this._historicalRequest === request && this._tab === "export") {
@@ -873,6 +1904,7 @@ class SteuertagePanel extends HTMLElement {
     if (this._deletingSite || !site || data.person !== calendar?.attributes?.worklog_person_entity) return;
     if (!window.confirm("Arbeitsstandort „" + site.name + "“ endgültig löschen?\n\nBetroffene Arbeitstage: " +
       site.days + ". Die Arbeitstage und ihre Tagestypen bleiben erhalten.")) return;
+    const feedback = this._bertaFeedbackForView();
     this._deletingSite = true;
     this.shadowRoot.querySelectorAll("[data-download]").forEach((button) => { button.disabled = true; });
     try {
@@ -890,6 +1922,7 @@ class SteuertagePanel extends HTMLElement {
       if (this._calendarEntity()?.attributes?.worklog_person_entity !== data.person) return;
       this._historicalSites = { person: data.person, ...result };
       this._historicalStatus = "Arbeitsstandort gelöscht.";
+      feedback("site");
       if (this._tab !== "calendar") this._loadedCalendarYear = "";
       this._exportKey = "";
       if (this._tab === "calendar") await this._loadEvents({ refresh: true });
@@ -897,6 +1930,7 @@ class SteuertagePanel extends HTMLElement {
     } catch (error) {
       if (this._calendarEntity()?.attributes?.worklog_person_entity !== data.person) return;
       this._historicalStatus = error?.message || "Der Arbeitsstandort konnte nicht gelöscht werden.";
+      feedback("error", "error");
       this._historicalSites = null;
       await this._loadHistoricalSites();
     } finally {
@@ -957,6 +1991,7 @@ class SteuertagePanel extends HTMLElement {
     const operation = source.at(-1);
     if (!personEntity || !operation) return;
 
+    const feedback = this._bertaFeedbackForView();
     this._beginCalendarEdit(direction === "undo" ? "Mache Änderung rückgängig …" : "Wiederhole Änderung …");
     let message;
     try {
@@ -972,8 +2007,10 @@ class SteuertagePanel extends HTMLElement {
       target.push(operation);
       this._historicalSites = null;
       message = direction === "undo" ? "Änderung rückgängig gemacht." : "Änderung wiederhergestellt.";
+      feedback(direction);
     } catch (error) {
       message = "Die Aktion konnte nicht vollständig ausgeführt werden. Du kannst es erneut versuchen.";
+      feedback("error", "error");
     } finally {
       await this._loadEvents({ refresh: true });
       this._finishCalendarEdit(message);
@@ -983,6 +2020,7 @@ class SteuertagePanel extends HTMLElement {
   _queueSiteEdit({ personEntity, siteId, days }) {
     if (!personEntity) return;
     const editHistory = this._editHistoryForCurrentPerson();
+    const feedback = this._bertaFeedbackForView();
     this._pendingSiteEdits++;
     this._siteQueue = this._siteQueue.catch(() => {}).then(async () => {
       try {
@@ -990,6 +2028,7 @@ class SteuertagePanel extends HTMLElement {
           type: "steuertage/toggle_office_site", person_entity: personEntity, site_id: siteId, dates: days,
         });
         if (changed.length) {
+          this._siteEditChanged = true;
           editHistory.undo.push({ days: changed });
           if (editHistory.undo.length > 50) editHistory.undo.shift();
           editHistory.redo = [];
@@ -999,8 +2038,11 @@ class SteuertagePanel extends HTMLElement {
         this._siteEditError = error?.message || "Arbeitsstandort konnte nicht gespeichert werden.";
       } finally {
         if (--this._pendingSiteEdits === 0) {
-          const message = this._siteEditError || "Arbeitsstandorte gespeichert.";
+          const error = this._siteEditError;
+          const changed = this._siteEditChanged;
+          const message = error || "Arbeitsstandorte gespeichert.";
           this._siteEditError = "";
+          this._siteEditChanged = false;
           if (this._tab === "calendar") await this._loadEvents({ refresh: true });
           else if (this._tab === "export") {
             this._exportKey = "";
@@ -1008,6 +2050,8 @@ class SteuertagePanel extends HTMLElement {
           }
           if (this._calendarEntity()?.attributes?.worklog_person_entity === personEntity) {
             this._showMessage(message, { preserveEditorPosition: true });
+            if (error) feedback("error", "error");
+            else if (changed) feedback("site");
           }
         }
       }
@@ -1148,7 +2192,9 @@ class SteuertagePanel extends HTMLElement {
   }
 
   _mobileMultiSelectLabel(count) {
-    return !this._multiSelectMode ? "Mehrfachauswahl" : count >= 2 ? "Mehrfachauswahl aufheben" : "Mehrfachauswahl aktiv";
+    if (!this._multiSelectMode) return this._settingsText("Mehrfachauswahl", "Multiple selection");
+    return count >= 2 ? this._settingsText("Mehrfachauswahl aufheben", "Clear selection")
+      : this._settingsText("Mehrfachauswahl aktiv", "Multiple selection on");
   }
 
   _desktopMultiSelectLabel() {
@@ -1194,10 +2240,13 @@ class SteuertagePanel extends HTMLElement {
     const mobileButton = this.shadowRoot.querySelector("[data-action='mobile-multi-select']");
     if (mobileButton) {
       mobileButton.setAttribute("aria-pressed", String(this._multiSelectMode));
-      mobileButton.textContent = this._mobileMultiSelectLabel(dates.size);
+      mobileButton.querySelector(".mobile-multi-label").textContent = this._mobileMultiSelectLabel(dates.size);
     }
     const mobileCount = this.shadowRoot.querySelector(".mobile-range-count");
-    if (mobileCount) mobileCount.textContent = "(" + dates.size + (dates.size === 1 ? " Tag" : " Tage") + ")";
+    if (mobileCount) {
+      mobileCount.hidden = dates.size === 0;
+      mobileCount.textContent = " (" + dates.size + ")";
+    }
     const title = this.shadowRoot.querySelector(".selection-card-header h3");
     if (title) title.textContent = this._selectionTitle(dates);
     const status = this.shadowRoot.querySelector(".selection-card-header .selection-status");
@@ -1551,6 +2600,9 @@ class SteuertagePanel extends HTMLElement {
       "</p><ul>" + explained + "</ul></section><nav class='config-info-links' aria-label='" +
       t("Weitere Informationen", "Further information") + "'><a href='https://github.com/mongrelX15/Steuertage' target='_blank' rel='noopener noreferrer'>" +
       t("Repository öffnen", "Open repository") +
+      "</a><a href='" + STEUERTAGE_WEBSITE + "' target='_blank' rel='noopener noreferrer'>" +
+      "<ha-icon class='config-info-link-icon' icon='mdi:open-in-new' aria-hidden='true'></ha-icon>" +
+      t("Steuertage-Webseite", "Steuertage website") +
       "</a><a href='https://github.com/mongrelX15/Steuertage/issues/new' target='_blank' rel='noopener noreferrer'>" +
       t("Frage oder Änderungswunsch stellen", "Ask a question or request a change") + "</a></nav>" +
       "<section class='config-info-support' aria-labelledby='config-info-support-title'>" +
@@ -2015,7 +3067,8 @@ class SteuertagePanel extends HTMLElement {
       result.regular_workdays = days.size === 7 ? null : [...days].sort();
       return result;
     };
-    const initialSettings = JSON.stringify(readSettings());
+    const originalSettings = readSettings();
+    const initialSettings = JSON.stringify(originalSettings);
     const submit = form.querySelector("[type='submit']");
     const content = dialog.querySelector(".config-info-dialog-content");
     const discard = dialog.querySelector("[data-person-discard]");
@@ -2065,6 +3118,7 @@ class SteuertagePanel extends HTMLElement {
       if (submit.disabled || !discard.hidden) return;
       picker.close();
       const result = readSettings();
+      const feedback = this._bertaFeedbackForView();
       submit.disabled = true;
       form.inert = true;
       status.textContent = "";
@@ -2072,7 +3126,13 @@ class SteuertagePanel extends HTMLElement {
       try {
         const response = await send(result);
         if (!response.errors) {
+          const changed = Object.keys(result).filter(key => JSON.stringify(result[key]) !== JSON.stringify(originalSettings[key]));
+          const reactions = {
+            homeoffice_method: "detection", homeoffice_device: "computers",
+            office_zone: "workplaces", regular_workdays: "workdays",
+          };
           dialog.close();
+          feedback(changed.length === 1 ? reactions[changed[0]] || "profile" : "profile");
           return;
         }
         const errorKey = Object.keys(response.errors)[0];
@@ -2080,8 +3140,10 @@ class SteuertagePanel extends HTMLElement {
         const fieldLabel = errorField.labels?.[0]?.textContent?.trim() ||
           (errorKey === "homeoffice_device" ? computerLabel : t("Personeneinstellungen", "Person settings"));
         status.textContent = t("Bitte prüfe die Eingabe", "Please check the field") + " · " + fieldLabel;
+        feedback("error", "error");
       } catch (error) {
         status.textContent = t("Speichern fehlgeschlagen.", "Could not save settings.");
+        feedback("error", "error");
       } finally {
         submit.disabled = false;
         form.inert = false;
@@ -2380,10 +3442,20 @@ class SteuertagePanel extends HTMLElement {
 
   connectedCallback() {
     this._syncTimelineAxes();
+    this._syncBerta();
+    this._syncBertaPreview();
   }
 
   disconnectedCallback() {
-    this._stopBerta();
+    this._bertaViewport?.removeEventListener("change", this._onBertaViewportChange);
+    this._bertaViewport = null;
+    this._onBertaViewportChange = null;
+    this._berta?.destroy();
+    this._berta = null;
+    this._bertaPreviewObserver?.disconnect();
+    this._bertaPreviewObserver = this._bertaPreviewElement = null;
+    this._bertaPreview?.resetFace();
+    this._bertaPreview = null;
     this._personTabsObserver.disconnect();
     this._personNavigation = null;
     this._timelineResizeObserver.disconnect();
@@ -2391,63 +3463,70 @@ class SteuertagePanel extends HTMLElement {
     this.shadowRoot.querySelector("[data-person-settings-dialog]")?.close();
   }
 
-  _activateBerta(host) {
-    if (this._berta) return;
-    host.innerHTML = BERTA_MARKUP;
-    const face = host.querySelector("[data-face]");
-    const paths = [...face.children];
-    const motion = matchMedia("(prefers-reduced-motion: reduce)");
-    const listeners = new AbortController();
-    const state = { host, listeners };
-    this._berta = state;
-
-    const draw = (progress, angle, look = [0, 0]) => {
-      face.setAttribute("transform", "rotate(" + angle + " 127 137)");
-      paths.forEach((path, index) => {
-        const [sx, sy, cx, cy, ex, ey] = BERTA_CLOCK[index].map((value, dimension) =>
-          value + (BERTA_SMILE[index][dimension] - value) * progress + (index < 2 ? look[dimension % 2] : 0));
-        path.setAttribute("d", `M${sx} ${sy}Q${cx} ${cy} ${ex} ${ey}`);
-        path.setAttribute("stroke-width", 13.5 + ((index < 2 ? 9 : 6) - 13.5) * progress);
-      });
+  _bertaFeedbackForView() {
+    const berta = this._berta;
+    const user = this._activeUserId;
+    const tab = this._tab;
+    const person = this._calendarEntityId;
+    const month = this._month;
+    const scope = this._bertaViewScope;
+    const valid = () => Boolean(berta && this._berta === berta && this.isConnected &&
+      this._activeUserId === user && this._bertaViewScope === scope && this._tab === tab && this._calendarEntityId === person &&
+      (tab !== "calendar" || this._month === month));
+    return (key, kind = "success") => {
+      if (valid()) berta.respond(key, kind, valid);
     };
-    const transition = (returning, done) => {
-      cancelAnimationFrame(state.frame);
-      state.smiling = false;
-      const start = performance.now();
-      const step = now => {
-        const time = motion.matches ? 1 : Math.min(1, Math.max(0, (now - start) / 750));
-        const eased = time * time * (3 - 2 * time);
-        draw(returning ? 1 - eased : eased, 360 * eased);
-        if (time < 1) state.frame = requestAnimationFrame(step);
-        else done();
-      };
-      step(start);
-    };
-    const options = { signal: listeners.signal };
-    document.addEventListener("visibilitychange", () => {
-      if (document.hidden) this._stopBerta();
-    }, options);
-    host.parentElement.addEventListener("pointermove", event => {
-      if (event.pointerType !== "mouse" || motion.matches || !state.smiling) return;
-      const bounds = host.getBoundingClientRect();
-      draw(1, 0, [8 * ((event.clientX - bounds.left) / bounds.width - .5),
-        6 * ((event.clientY - bounds.top) / bounds.height - .5)]);
-    }, options);
-    host.parentElement.addEventListener("pointerleave", () => {
-      if (state.smiling) draw(1, 0);
-    }, options);
-    transition(false, () => { state.smiling = true; });
-    state.timer = setTimeout(() => transition(true, () => this._stopBerta()), 10000);
   }
 
-  _stopBerta() {
-    const state = this._berta;
-    if (!state) return;
-    clearTimeout(state.timer);
-    cancelAnimationFrame(state.frame);
-    state.listeners.abort();
-    state.host.replaceChildren();
-    this._berta = null;
+  _bertaNavigate(key) {
+    this._bertaFeedbackForView()(key, "navigation");
+  }
+
+  _syncBertaPreview() {
+    if (!this.isConnected) return;
+    const element = this._view.querySelector(".berta-preview");
+    if (element !== this._bertaPreviewElement) {
+      this._bertaPreviewObserver?.disconnect();
+      this._bertaPreview?.resetFace();
+      this._bertaPreview = null;
+      this._bertaPreviewElement = element;
+      if (element) {
+        this._bertaPreviewObserver ??= new ResizeObserver(() => this._syncBertaPreview());
+        this._bertaPreviewObserver.observe(element);
+      }
+    }
+    if (!element?.offsetWidth || this._appearance?.pending) {
+      this._bertaPreview?.resetFace();
+      this._bertaPreview = null;
+      return;
+    }
+    this._bertaPreview ??= new BertaPreview(element);
+    this._bertaPreview.show(this._appearance?.berta ?? "cheeky");
+  }
+
+  _syncBerta() {
+    if (!this.isConnected || !this._view) return;
+    const personality = this._appearance?.berta ?? "cheeky";
+    if (personality === "off") {
+      this._berta?.destroy();
+      this._berta = null;
+      this._bertaViewport?.removeEventListener("change", this._onBertaViewportChange);
+      this._bertaViewport = this._onBertaViewportChange = null;
+      return;
+    }
+    if (!this._bertaViewport) {
+      this._bertaViewport = matchMedia("(max-width: 650px), (hover: none) and (pointer: coarse)");
+      this._onBertaViewportChange = () => this._syncBerta();
+      this._bertaViewport.addEventListener("change", this._onBertaViewportChange);
+    }
+    const button = this._view.querySelector("[data-action='berta']");
+    const mobile = this._bertaViewport.matches;
+    if (this._berta?.button === button && this._berta.mobile === mobile && this._berta.personality === personality) return;
+    this._berta?.destroy();
+    this._berta = button
+      ? new HeaderBerta(this, button, mobile ? null : this._view.querySelector("[data-berta-speech]"))
+      : null;
+    if (this._berta) this._berta.personality = personality;
   }
 
   _syncTimelineAxes() {
@@ -2520,7 +3599,8 @@ class SteuertagePanel extends HTMLElement {
       const id = mode.closest("[data-timeline-calendar]").dataset.timelineCalendar;
       if (mode.dataset.timelineMode === "day") this._fullDayTimelines.add(id);
       else this._fullDayTimelines.delete(id);
-      this._updateReachabilityMarkup([this._hass.states[id]]);
+      const calendar = this._calendarEntities().find(item => item.entity_id === id);
+      if (calendar) this._updateReachabilityMarkup([calendar]);
       return;
     }
     const track = event.target.closest?.("[data-timeline-track]");
@@ -2809,11 +3889,19 @@ class SteuertagePanel extends HTMLElement {
       this._viewHeader(t("PERSONEN & EINSTELLUNGEN", "PEOPLE & SETTINGS"), t("Konfiguration", "Configuration"),
         t("Personen verwalten, individuelle Arbeitsprofile konfigurieren und die automatische Erkennung überprüfen.",
           "Manage people, configure individual work profiles, and review automatic detection."), badge) +
-      personTabs + (profile || "<p>" + prompt + "</p>") + manage + this._appearanceMarkup() + "</ha-card>";
+      personTabs + (profile || "<p>" + prompt + "</p>") + manage +
+      "<p class='muted'><strong>" + t("Hilfe bei der Einrichtung", "Setup help") + "</strong><br>" +
+      t("Der Einrichtungsassistent auf unserer Webseite unterstützt dich Schritt für Schritt bei der Konfiguration von Steuertage.",
+        "The setup advisor on our website guides you through configuring Steuertage step by step.") +
+      " <a href='" + STEUERTAGE_SETUP + "' target='_blank' rel='noopener noreferrer'>" +
+      t("Einrichtungsassistent öffnen", "Open setup advisor") + "</a></p>" +
+      "<section class='personalization' aria-labelledby='personalization-title'>" +
+      "<div class='section-heading'><h3 id='personalization-title'>" + t("Personalisierung", "Personalization") + "</h3></div>" +
+      this._bertaSettingsMarkup() + this._appearanceMarkup() + "</section></ha-card>";
   }
 
-  _bindContrastSlider() {
-    const track = this.shadowRoot.querySelector(".appearance-options");
+  _bindAppearanceSlider(selector, attribute, values, save) {
+    const track = this.shadowRoot.querySelector(selector);
     if (!track) return;
     const options = { signal: this._viewListeners.signal };
     let pointer;
@@ -2824,13 +3912,13 @@ class SteuertagePanel extends HTMLElement {
       track.style.removeProperty("--contrast-position");
     };
     track.addEventListener("pointerdown", event => {
-      if (!event.isPrimary || event.button !== 0 || this._appearance?.saving) return;
+      if (!event.isPrimary || event.button !== 0 || track.querySelector(`[${attribute}][aria-disabled="true"]`)) return;
       suppressClick = false;
-      const button = event.target.closest("[data-contrast][aria-pressed='true']");
+      const button = event.target.closest(`[${attribute}][aria-pressed="true"]`);
       if (!button) return;
       pointer = {
         id: event.pointerId, x: event.clientX, y: event.clientY,
-        index: CONTRAST_LEVELS.indexOf(button.dataset.contrast),
+        index: values.indexOf(button.getAttribute(attribute)),
         width: track.clientWidth - 4,
       };
     }, options);
@@ -2845,7 +3933,7 @@ class SteuertagePanel extends HTMLElement {
         track.setAttribute("data-dragging", "");
         track.setPointerCapture(event.pointerId);
       }
-      pointer.position = Math.max(0, Math.min(2, pointer.index + dx * 3 / pointer.width));
+      pointer.position = Math.max(0, Math.min(values.length - 1, pointer.index + dx * values.length / pointer.width));
       track.style.setProperty("--contrast-position", pointer.position);
     }, options);
     track.addEventListener("pointerup", event => {
@@ -2853,24 +3941,61 @@ class SteuertagePanel extends HTMLElement {
       const index = pointer.dragging ? Math.round(pointer.position) : null;
       suppressClick = index !== null;
       reset();
-      if (index !== null) this._setAppearance(CONTRAST_LEVELS[index]);
+      if (index !== null) save(values[index]);
     }, options);
     track.addEventListener("pointercancel", reset, options);
     track.addEventListener("lostpointercapture", reset, options);
     track.addEventListener("pointerleave", () => { if (!pointer?.dragging) reset(); }, options);
     track.addEventListener("click", event => {
-      const button = event.target.closest("[data-contrast]");
-      if (button && (!suppressClick || event.detail === 0)) this._setAppearance(button.dataset.contrast);
+      const button = event.target.closest(`[${attribute}]`);
+      if (button && (!suppressClick || event.detail === 0)) save(button.getAttribute(attribute));
     }, options);
     track.addEventListener("keydown", event => {
       const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
-      if (!step || this._appearance?.saving) return;
+      if (!step || track.querySelector(`[${attribute}][aria-disabled="true"]`)) return;
       event.preventDefault();
-      const index = CONTRAST_LEVELS.indexOf(this._appearance?.mode ?? "standard");
-      const next = CONTRAST_LEVELS[Math.max(0, Math.min(2, index + step))];
-      this._setAppearance(next);
-      track.querySelector(`[data-contrast="${next}"]`)?.focus({ preventScroll: true });
+      const selected = track.querySelector(`[${attribute}][aria-pressed="true"]`);
+      const index = values.indexOf(selected?.getAttribute(attribute));
+      const next = values[Math.max(0, Math.min(values.length - 1, index + step))];
+      save(next);
+      track.querySelector(`[${attribute}="${next}"]`)?.focus({ preventScroll: true });
     }, options);
+  }
+
+  _brandLogoMarkup() {
+    return "<img src='/steuertage_brand/icon.png?v=" + encodeURIComponent(this._panel?.config?.version || "") + "' alt='' loading='lazy'>";
+  }
+
+  _bertaSettingsMarkup() {
+    const t = (de, en) => this._settingsText(de, en);
+    const state = this._appearance;
+    const mode = state?.berta ?? "cheeky";
+    const choices = [
+      [t("Berta aus", "Berta off"), t("Berta bleibt ausgeschaltet. Das Steuertage-Logo wird ohne Animationen angezeigt.",
+        "Berta stays off. The Steuertage logo is displayed without animation.")],
+      [t("Sachlich", "Matter-of-fact"), t("„Der Homeoffice-Tag wurde erfolgreich eingetragen.“",
+        "“The home office day was recorded successfully.”")],
+      [t("Frech (Standard)", "Cheeky (default)"), t("„Heute war der Arbeitsweg wieder besonders lang, was?“",
+        "“Another especially long commute today, huh?”")],
+      [t("Hämisch", "Sarcastic"), t("„Vom Bett zum Schreibtisch. Hoffentlich hast du den Berufsverkehr überlebt!“",
+        "“From bed to desk. I hope you survived rush hour!”")],
+    ];
+    return "<section class='export-period berta-settings' aria-labelledby='berta-settings-title'>" +
+      "<div class='section-heading'><div><h4 id='berta-settings-title'>" + t("Bertas Persönlichkeit", "Berta’s personality") + "</h4>" +
+      "<div class='berta-intro'><div><p>" +
+      t("Berta ist das Steuertage-Maskottchen. Sie begleitet dich durch die Anwendung und reagiert auf deine Aktionen.",
+        "Berta is the Steuertage mascot. She accompanies you through the app and reacts to your actions.") +
+      "</p><p>" + t("Wähle ihren Tonfall oder schalte sie aus. Die Auswahl gilt für dein Home-Assistant-Konto.",
+        "Choose her tone or turn her off. This setting applies to your Home Assistant account.") +
+      "</p></div><span class='berta-preview' aria-hidden='true'>" + this._brandLogoMarkup() + "<span data-berta-preview-face></span></span></div>" +
+      "</div></div><div class='appearance-options' role='group' aria-labelledby='berta-settings-title'>" +
+      choices.map(([label], index) => {
+        const value = BERTA_PERSONALITIES[index];
+        return "<button type='button' class='contrast-segment' data-berta-personality='" + value + "' aria-pressed='" +
+          (value === mode) + "'" + (!state || state.pending || state.bertaSaving ? " aria-disabled='true'" : "") +
+          ">" + label + "</button>";
+      }).join("") + "</div><p class='muted' data-berta-example aria-live='polite'>" + choices[BERTA_PERSONALITIES.indexOf(mode)][1] +
+      (state?.bertaError ? " " + t("Die Auswahl konnte nicht gespeichert werden.", "Could not save your selection.") : "") + "</p></section>";
   }
 
   _appearanceMarkup() {
@@ -2883,8 +4008,8 @@ class SteuertagePanel extends HTMLElement {
     const state = this._appearance;
     const mode = state?.mode ?? "standard";
     const title = t("Kontrast & Lesbarkeit", "Contrast & Readability");
-    return "<section class='export-period appearance-settings'><div class='section-heading'><div><span class='eyebrow'>" +
-      t("ERSCHEINUNGSBILD", "APPEARANCE") + "</span><h3 id='appearance-title'>" + this._escape(title) + "</h3><p>" +
+    return "<section class='export-period appearance-settings'><div class='section-heading'><div>" +
+      "<h4 id='appearance-title'>" + this._escape(title) + "</h4><p>" +
       t("Passe die Darstellung an dein Home-Assistant-Theme an.", "Adjust the appearance to suit your Home Assistant theme.") +
       "</p></div></div><div class='appearance-options' role='group' aria-labelledby='appearance-title'>" +
       levels.map(([label], index) => {
@@ -3056,7 +4181,7 @@ class SteuertagePanel extends HTMLElement {
       "</td><td>" + (r.review || r.type === "needs_review" ? "<button class='text-button' data-review-date='" + r.date + "'>Bitte im Kalender prüfen</button>" :
       r.type === "tracking" ? "Erkennung noch nicht abgeschlossen" : "—") + "</td></tr>").join("") + "</tbody></table></div>" :
       "<p>Für den gewählten Zeitraum gibt es keine gespeicherten Tage.</p>";
-    const disabled = rows === null || this._deletingSite || this._refreshingExport ? "disabled" : "";
+    const disabled = rows === null || this._pendingExportPerson || this._deletingSite || this._refreshingExport ? "disabled" : "";
     const currentPerson = this._calendarEntity()?.attributes?.worklog_person_entity;
     const deletions = this._hass.user?.is_admin && this._historicalSites?.person === currentPerson
       ? this._historicalSites?.deletions || [] : [];
@@ -3110,11 +4235,15 @@ class SteuertagePanel extends HTMLElement {
   }
 
   async _loadExportEvents({ keepEvents = false } = {}) {
-    this._loadHistoricalSites();
-    const entity = this._calendarEntity(), entityId = entity?.entity_id;
+    const pending = this._calendarEntities().find(item => item.entity_id === this._pendingExportPerson);
+    if (!pending) {
+      this._pendingExportPerson = null;
+      this._loadHistoricalSites();
+    }
+    const entity = pending ?? this._calendarEntity(), entityId = entity?.entity_id;
     const key = entityId + ":" + this._exportFrom + ":" + this._exportTo;
     if (!entityId || !this._hass?.connection) { this._exportEvents = []; this._render(); return; }
-    if (key === this._exportKey && this._exportEvents !== null) return;
+    if (key === this._exportKey && (this._exportRequest || this._exportEvents !== null)) return;
     const from = new Date(this._exportFrom + "T00:00:00");
     const lastDay = new Date(this._exportTo + "T00:00:00");
     const queryStart = new Date(from);
@@ -3130,26 +4259,51 @@ class SteuertagePanel extends HTMLElement {
     const request = Symbol();
     this._exportRequest = request;
     this._refreshingExport = keepEvents;
-    if (!keepEvents) this._exportEvents = null;
+    if (!keepEvents && !pending) this._exportEvents = null;
+    const connection = this._hass.connection;
+    const person = pending?.attributes.worklog_person_entity;
+    const historical = person && this._hass.user?.is_admin
+      ? this._requestHistoricalSites(person).then(
+        sites => ({ sites }),
+        () => ({ error: "Historische Arbeitsstandorte konnten nicht geladen werden." }),
+      )
+      : Promise.resolve({});
+    const apply = async events => {
+      const current = () => this._exportRequest === request && this._exportKey === key &&
+        this._hass.connection === connection &&
+        (this._pendingExportPerson ?? this._calendarEntityId) === entityId;
+      if (!current()) return;
+      const switchingPerson = this._pendingExportPerson === entityId;
+      if (switchingPerson) {
+        const { sites, error } = await historical;
+        if (!current() || !this._calendarEntities().some(item => item.entity_id === entityId)) return;
+        // Keep the visible report attached to its selected tab until the new report is ready.
+        this._setCalendarSelection(entityId);
+        this._exportRequest = request;
+        this._exportKey = key;
+        this._historicalSites = sites ?? null;
+        this._historicalStatus = error ?? "";
+      }
+      this._refreshingExport = false;
+      this._exportEvents = events;
+      if (this._tab === "export") {
+        this._render();
+        if (switchingPerson) this._bertaNavigate("person");
+      }
+    };
     const stop = this._exportUnsubscribe;
     this._exportUnsubscribe = undefined;
     try {
       await stop?.();
       if (this._exportRequest !== request) return;
-      const unsubscribe = await this._hass.connection.subscribeMessage((message) => {
-        if (this._exportRequest !== request || this._calendarEntityId !== entityId || this._exportKey !== key) return;
-        this._refreshingExport = false;
-        this._exportEvents = Array.isArray(message?.events) ? message.events :
-          Array.isArray(message?.event?.events) ? message.event.events : [];
-        if (this._tab === "export") this._render();
-      }, { type: "calendar/event/subscribe", entity_id: entityId, start: queryStart.toISOString(), end: end.toISOString() });
+      const unsubscribe = await connection.subscribeMessage((message) => apply(
+        Array.isArray(message?.events) ? message.events :
+          Array.isArray(message?.event?.events) ? message.event.events : [],
+      ), { type: "calendar/event/subscribe", entity_id: entityId, start: queryStart.toISOString(), end: end.toISOString() });
       if (this._exportRequest === request) this._exportUnsubscribe = unsubscribe;
       else await unsubscribe();
-    } catch (error) {
-      if (this._exportRequest !== request) return;
-      this._refreshingExport = false;
-      this._exportEvents = [];
-      if (this._tab === "export") this._render();
+    } catch {
+      await apply([]);
     }
   }
 
@@ -3159,10 +4313,13 @@ class SteuertagePanel extends HTMLElement {
   }
 
   async _downloadBackup() {
+    const feedback = this._bertaFeedbackForView();
+    const request = this._backupPreparation = Symbol();
     this._preparedBackup = null;
     this._backupNotice = null;
     try {
       const backup = await this._hass.connection.sendMessagePromise({ type: "steuertage/export_history" });
+      if (this._backupPreparation !== request) return;
       const { people, coverage, created_at: createdAt } = backup;
       const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
       const recordCount = people.reduce((total, person) => total + Object.keys(person.records || {}).length, 0);
@@ -3182,8 +4339,11 @@ class SteuertagePanel extends HTMLElement {
         recordCount + " Tage für " + people.length + " Personen. Zeitraum: " + coverageLabel +
         ". Erstellt am " + createdLabel + ". Wähle „Datei speichern“, um den Speicherort festzulegen."
       );
+      feedback("backup");
     } catch (error) {
+      if (this._backupPreparation !== request) return;
       this._setBackupNotice("error", "Sicherung fehlgeschlagen", "Die Sicherung konnte nicht erstellt werden. Bitte melde dich mit einem Home-Assistant-Administrator an.");
+      feedback("error", "error");
     }
   }
 
@@ -3271,6 +4431,7 @@ class SteuertagePanel extends HTMLElement {
   async _restoreBackup() {
     const pending = this._pendingRestore;
     if (!pending || this._backupRestoring) return;
+    const feedback = this._bertaFeedbackForView();
     const strategy = this.shadowRoot.querySelector("input[name='restore-strategy']:checked")?.value || "merge_newer";
     this._backupRestoring = true;
     this._render();
@@ -3293,10 +4454,12 @@ class SteuertagePanel extends HTMLElement {
         " neuere lokale Einträge behalten, " + totals.invalid + " ungültige verworfen. Datei: " +
         pending.filename + "." + skippedText
       );
+      feedback("restore");
     } catch (error) {
       this._pendingRestore = null;
       this._backupRestoring = false;
       this._setBackupNotice("error", "Wiederherstellung fehlgeschlagen", error?.message || "Die Sicherung konnte nicht eingelesen werden.");
+      feedback("error", "error");
     }
   }
 
@@ -3628,8 +4791,19 @@ class SteuertagePanel extends HTMLElement {
   }
 
   async _downloadExport(format) {
-    if (this._exportEvents === null || this._deletingSite || this._refreshingExport) return;
+    if (this._exportEvents === null || this._pendingExportPerson || this._deletingSite || this._refreshingExport) return;
     const request = this._exportRequest;
+    const feedback = this._bertaFeedbackForView();
+    try {
+      if (await this._exportFile(format, request) && request === this._exportRequest) feedback(format);
+    } catch (error) {
+      if (request !== this._exportRequest || this._tab !== "export") return;
+      this._showMessage(this._settingsText("Die Auswertung konnte nicht exportiert werden.", "Could not export the report."));
+      feedback("error", "error");
+    }
+  }
+
+  async _exportFile(format, request) {
     const report = this._exportReport();
     const person = report.person.normalize("NFC").replace(/[^\p{L}\p{M}\p{N}]+/gu, "-")
       .slice(0, 60).replace(/^-+|-+$/g, "");
@@ -3676,6 +4850,7 @@ class SteuertagePanel extends HTMLElement {
     link.download = filename;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
+    return true;
   }
 
   _scrollPositions() {
@@ -3770,7 +4945,7 @@ class SteuertagePanel extends HTMLElement {
         }
       }
       const selectedValue = child.localName === "select" ? next.value : null;
-      if (!child.hasAttribute("data-timeline-axis") && !child.hasAttribute("data-berta-face")) this._updateViewChildren(child, next);
+      if (!child.hasAttribute("data-timeline-axis") && !child.hasAttribute("data-berta-face") && !child.hasAttribute("data-berta-speech") && !child.hasAttribute("data-berta-preview-face")) this._updateViewChildren(child, next);
       if (selectedValue !== null && child.value !== selectedValue) child.value = selectedValue;
     }
   }
@@ -3855,7 +5030,15 @@ class SteuertagePanel extends HTMLElement {
       "<button type='button' class='history-button' data-action='redo' aria-label='Wiederholen' title='Wiederholen' " +
       (!editHistory.redo.length || this._busy ? "aria-disabled='true'" : "") + "><span class='history-symbol' aria-hidden='true'>↷</span></button></div>";
     const monthStatsRows = Math.ceil(monthStatItems.length / 2);
-    const monthStatsMarkup = "<div class='stats calendar-month-stats' style='--month-stat-rows:" + monthStatsRows + "'>" +
+    const workdaysLabel = monthStats.workdays === 1
+      ? this._settingsText("Arbeitstag", "workday") : this._settingsText("Arbeitstage", "workdays");
+    const vacationLabel = monthStats.vacation === 1
+      ? this._settingsText("Urlaubstag", "vacation day") : this._settingsText("Urlaubstage", "vacation days");
+    const monthStatsMarkup = "<button type='button' class='mobile-month-summary' data-action='toggle-month-stats' " +
+      "aria-controls='calendar-month-stats' aria-expanded='" + Boolean(this._mobileMonthStatsExpanded) + "'>" +
+      "<span>" + monthStats.workdays + " " + workdaysLabel + " · " + monthStats.vacation + " " + vacationLabel +
+      "</span><svg class='mobile-month-chevron' viewBox='0 0 16 16' aria-hidden='true'><path d='M3 5.5l5 5 5-5'/></svg></button>" +
+      "<div id='calendar-month-stats' class='stats calendar-month-stats' style='--month-stat-rows:" + monthStatsRows + "'>" +
       monthStatItems.map((item) => "<div class='stat'" + (item.color ? " data-stat-color='" + item.color + "'" : "") +
         "><span>" + item.label + "</span><strong>" + item.value + "</strong>" +
         "<div class='calendar-year-stat'" + (item.yearValue == null ? " aria-hidden='true'" : "") + "><small>" +
@@ -3866,10 +5049,12 @@ class SteuertagePanel extends HTMLElement {
     const selectionControlsMarkup = "<div class='selection-mode-controls'>" +
       "<button type='button' class='multi-select-toggle' data-action='multi-select' aria-pressed='" + this._multiSelectMode + "' title='Mehrfachauswahl ein- oder ausschalten'>" + this._desktopMultiSelectLabel() + "</button>" +
       "<button type='button' class='clear-selection' data-action='clear-selection'" + (selectedDateCount < 2 ? " hidden" : "") + " title='Auswahl aufheben'>Auswahl aufheben</button></div>";
-    const mobileSelectionCount = selectedDateCount ? "<span class='mobile-range-count'>(" + selectedDateCount + (selectedDateCount === 1 ? " Tag" : " Tage") + ")</span>" : "";
+    const mobileSelectionCount = "<span class='mobile-range-count'" + (selectedDateCount ? "" : " hidden") +
+      "> (" + selectedDateCount + ")</span>";
     const mobileSelectionButton = "<button type='button' class='mobile-multi-toggle multi-select-toggle' data-action='mobile-multi-select' aria-pressed='" + this._multiSelectMode + "'>" +
-      this._mobileMultiSelectLabel(selectedDateCount) + "</button>";
-    const rangeFilterMarkup = "<section class='range-filter' aria-label='Wochentage für Bereichsauswahl'><div class='mobile-range-heading'><strong>Auswahlbereich</strong>" + mobileSelectionCount + "</div><div class='range-filter-heading'><strong>Bereichsauswahl</strong><span class='range-filter-count'>" + selectionCountLabel + "</span></div><div class='range-filter-actions'>" + selectionControlsMarkup + "<div class='range-filter-end'>" + historyButtonsMarkup + "<div class='range-filter-presets'><button type='button' data-range-preset='weekdays' title='Samstag und Sonntag für Zeiträume ausschließen'>Wochenende auslassen</button><button type='button' data-range-preset='all' title='Alle Wochentage für Zeiträume berücksichtigen'>Alle Tage</button></div></div></div>" + mobileSelectionButton + "</section>";
+      "<span class='mobile-multi-label'>" + this._mobileMultiSelectLabel(selectedDateCount) + "</span>" +
+      mobileSelectionCount + "</button>";
+    const rangeFilterMarkup = "<section class='range-filter' aria-label='Wochentage für Bereichsauswahl'><div class='range-filter-heading'><strong>Bereichsauswahl</strong><span class='range-filter-count'>" + selectionCountLabel + "</span></div><div class='range-filter-actions'>" + selectionControlsMarkup + "<div class='range-filter-end'>" + historyButtonsMarkup + "<div class='range-filter-presets'><button type='button' data-range-preset='weekdays' title='Samstag und Sonntag für Zeiträume ausschließen'>Wochenende auslassen</button><button type='button' data-range-preset='all' title='Alle Wochentage für Zeiträume berücksichtigen'>Alle Tage</button></div></div></div>" + mobileSelectionButton + "</section>";
     const monthStart = new Date(this._month.getFullYear(), this._month.getMonth(), 1);
     const offset = (monthStart.getDay() + 6) % 7;
     const gridStart = new Date(monthStart.getFullYear(), monthStart.getMonth(), 1 - offset);
@@ -4005,7 +5190,7 @@ class SteuertagePanel extends HTMLElement {
     const panelConfig = this._panel?.config;
     const buildLabel = /(?:^|[-.])beta(?:[.\d-]|$)/i.test(panelConfig?.version || "")
       ? "BETA"
-      : panelConfig?.development ? "DEV" : "";
+      : "";
     const buildBadge = buildLabel ? "<span class='header-badge'>" + buildLabel + "</span>" : "";
     const calendarHeaderMarkup = "<div class='calendar-overview'><div class='calendar-head'><h2>" + title + "</h2><div class='calendar-navigation'>" +
       "<div class='month-nav-group' role='group' aria-label='Monat wechseln'>" +
@@ -4064,8 +5249,11 @@ class SteuertagePanel extends HTMLElement {
         display: block; width: var(--calendar-avatar-size); height: var(--calendar-avatar-size);
         --mdc-icon-size: var(--calendar-avatar-size);
       }
+      @media (max-width: 650px) {
+        .calendar-header-avatar { --calendar-avatar-size: 42px; }
+      }
       @media (max-width: 600px) {
-        .calendar-header-avatar { --calendar-avatar-size: 48px; }
+        .calendar-header-avatar { --calendar-avatar-size: 40px; }
       }
       .profile-identity { display: flex; flex: 1 1 160px; min-width: 0; align-items: center; flex-wrap: wrap; gap: 5px 8px; }
       .profile-identity h3 { overflow-wrap: anywhere; min-width: 0; }
@@ -4102,7 +5290,7 @@ class SteuertagePanel extends HTMLElement {
         .config-card > .config-title [data-edit-person] { grid-column: 2 / -1; justify-self: start; }
       }
       @media (hover: hover) {
-        button:enabled:not([aria-disabled="true"]):hover,
+        button:enabled:not([aria-disabled="true"], .berta-trigger):hover,
         .config-info-links a:hover {
           outline: 2px solid var(--primary-color);
           outline-color: color-mix(in srgb, var(--primary-color) 75%, currentColor);
@@ -4127,10 +5315,61 @@ class SteuertagePanel extends HTMLElement {
         .person-navigation[data-scroll-right] > [data-person-scroll="right"] { display: block; }
       }
       .top .app-mark { position: relative; display: block; padding: 0; border: 0; background: transparent; cursor: pointer; }
-      .top .app-mark:not(:focus-visible):hover { outline: none; }
       .app-mark [data-berta-face] { position: absolute; inset: 0; pointer-events: none; }
       .app-mark [data-berta-face] svg { width: 100%; height: 100%; display: block; }
-      .app-mark:has([data-berta-face]:not(:empty)) img { visibility: hidden; }
+      .berta-trigger {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        cursor: pointer;
+      }
+      .berta-trigger:focus-visible {
+        outline: 2px solid var(--primary-color);
+        outline-offset: -2px;
+        border-radius: inherit;
+      }
+      @media (min-width: 651px) {
+        .page .top > span.app-mark { width: 64px; height: 64px; }
+      }
+      .berta-speech-slot {
+        flex: 0 1 clamp(96px, 15vw, 150px);
+        min-inline-size: 88px;
+        position: relative;
+      }
+      .berta-speech-slot > span {
+        position: absolute;
+        inset-inline: 0;
+        top: 50%;
+        transform: translateY(-50%);
+        box-sizing: border-box;
+        border: 1px solid var(--steuertage-divider, var(--divider-color));
+        border-radius: 9px;
+        padding: 5px 7px;
+        background: var(--steuertage-dialog-base, var(--card-background-color, Canvas));
+        color: var(--steuertage-text, var(--primary-text-color));
+        font-size: 11px;
+        line-height: 1.3;
+        pointer-events: none;
+      }
+      .berta-speech-slot > span:empty { display: none; }
+      :host([data-high-contrast]) .berta-speech-slot > span {
+        background: var(--steuertage-high-card-background);
+        color: var(--steuertage-high-card-text);
+      }
+      @media (min-width: 651px) and (hover: none) and (pointer: coarse) {
+        .page .top > span.app-mark { width: 60px; height: 60px; }
+      }
+      @media (max-width: 650px), (hover: none) and (pointer: coarse) {
+        .page .top ha-menu-button { order: -2; }
+        .page .top .app-mark { order: -1; cursor: default; }
+        .berta-trigger { -webkit-tap-highlight-color: transparent; }
+        .berta-speech-slot { display: none; }
+      }
+      .app-mark img { display: block; }
       @media (max-width: 650px) {
         .view-header p { display: none; }
       }
@@ -4151,18 +5390,18 @@ class SteuertagePanel extends HTMLElement {
         --surface-divider: var(--steuertage-high-page-divider);
       }
       :host([data-high-contrast]) .top {
-        --surface-text: var(--steuertage-high-header-text);
-        --surface-muted: var(--steuertage-high-header-muted);
-        --surface-accent: var(--steuertage-high-header-accent);
+        --surface-text: var(--steuertage-high-card-text);
+        --surface-muted: var(--steuertage-high-card-muted);
+        --surface-accent: var(--steuertage-high-card-accent);
         --surface-divider: var(--steuertage-high-header-divider);
-        background-color: var(--steuertage-high-header-background);
+        background-color: var(--steuertage-high-card-background);
       }
       :host([data-high-contrast]) .tabs {
-        --surface-text: var(--steuertage-high-navigation-text);
-        --surface-muted: var(--steuertage-high-navigation-muted);
-        --surface-accent: var(--steuertage-high-navigation-accent);
+        --surface-text: var(--steuertage-high-card-text);
+        --surface-muted: var(--steuertage-high-card-muted);
+        --surface-accent: var(--steuertage-high-card-accent);
         --surface-divider: var(--steuertage-high-navigation-divider);
-        background-color: var(--steuertage-high-navigation-background);
+        background-color: var(--steuertage-high-card-background);
       }
       :host([data-high-contrast]) :is(ha-card, .export-period, .export-stats .stat, .tabs button.active) {
         --surface-text: var(--steuertage-high-card-text);
@@ -4248,22 +5487,41 @@ class SteuertagePanel extends HTMLElement {
       :host([data-high-contrast]) :is(.brand-meta a, .developer-credit a, .app-disclaimer a) {
         color: var(--steuertage-accent-text);
       }
-      .appearance-settings { margin-top: 16px; }
-      .appearance-settings .section-heading p { margin: 4px 0 0; }
+      .personalization { margin-block-start: 24px; }
+      .personalization > .section-heading { margin-block-end: 10px; }
+      .personalization > .section-heading h3 { font-weight: 650; }
+      .personalization > section + section { margin-block-start: 12px; }
+      .berta-settings > .section-heading > div { width: 100%; min-width: 0; }
+      .berta-intro { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+      .berta-preview { position: relative; display: block; width: 72px; aspect-ratio: 1; }
+      .berta-preview :is(img, svg) { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+      @media (max-width: 650px), (hover: none) and (pointer: coarse) {
+        .personalization { margin-block-start: 16px; }
+        .personalization > .section-heading { margin-block-end: 6px; }
+        .personalization > .section-heading h3 { font-size: 16px; }
+        .personalization > .appearance-settings { margin-block-start: 0; }
+        .berta-settings { display: none; }
+      }
+      .berta-trigger:disabled { cursor: default; }
+      :is(.appearance-settings, .berta-settings) .section-heading p { margin: 4px 0 0; }
       .appearance-options {
-        --contrast-position: 0;
-        position: relative; display: inline-grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+        --contrast-position: 0; --appearance-segments: 3;
+        position: relative; display: inline-grid; grid-template-columns: repeat(var(--appearance-segments), minmax(0, 1fr));
         width: min(100%, 350px); box-sizing: border-box; padding: 2px;
         border: 1px solid var(--steuertage-divider, var(--divider-color));
         border-radius: 9px; isolation: isolate; touch-action: pan-y; user-select: none;
       }
+      .berta-settings .appearance-options { --appearance-segments: 4; width: min(100%, 440px); }
       .appearance-options + p { margin-bottom: 0; }
       .appearance-settings .appearance-help { margin: 8px 0 0; font-size: 12px; }
       .appearance-options:has([data-contrast="enhanced"][aria-pressed="true"]) { --contrast-position: 1; }
       .appearance-options:has([data-contrast="high"][aria-pressed="true"]) { --contrast-position: 2; }
+      .appearance-options:has([data-berta-personality="factual"][aria-pressed="true"]) { --contrast-position: 1; }
+      .appearance-options:has([data-berta-personality="cheeky"][aria-pressed="true"]) { --contrast-position: 2; }
+      .appearance-options:has([data-berta-personality="wry"][aria-pressed="true"]) { --contrast-position: 3; }
       .appearance-options::before {
         content: ""; pointer-events: none; position: absolute; inset: 2px auto 2px 2px;
-        width: calc((100% - 4px) / 3); box-sizing: border-box;
+        width: calc((100% - 4px) / var(--appearance-segments)); box-sizing: border-box;
         border: 1px solid var(--primary-color); border-radius: 7px;
         background: color-mix(in srgb, var(--primary-color) 12%, transparent);
         transform: translateX(calc(var(--contrast-position) * 100%));
@@ -4274,6 +5532,10 @@ class SteuertagePanel extends HTMLElement {
         position: relative; min-width: 0; min-height: 38px; padding: 6px 3px;
         border: 0; border-radius: 7px; background: transparent;
         color: var(--steuertage-text, var(--primary-text-color)); font: inherit; font-weight: 600; cursor: pointer;
+      }
+      .appearance-options [data-berta-personality="off"] {
+        border: 1px solid transparent; padding: 5px 2px;
+        background: color-mix(in srgb, var(--steuertage-text, var(--primary-text-color)) 12%, transparent) padding-box;
       }
       @media (prefers-reduced-motion: reduce) {
         .appearance-options::before { transition: none; }
@@ -4303,7 +5565,7 @@ class SteuertagePanel extends HTMLElement {
       .config-info-dialog .config-info-links a { gap: 8px; color: color-mix(in srgb, var(--primary-color) 50%, var(--steuertage-text, var(--primary-text-color))); }
       .config-info-dialog .config-info-links a:hover { color: color-mix(in srgb, var(--primary-color) 65%, var(--steuertage-text, var(--primary-text-color))); }
       .config-info-link-icon { display: inline-flex; align-items: center; justify-content: center; min-width: 1.2em; font-size: 1.1em; line-height: 1; }
-      button:enabled:not([aria-disabled="true"]):focus-visible,
+      button:enabled:not([aria-disabled="true"], .berta-trigger):focus-visible,
       .config-info-links a:focus-visible {
         outline: 2px solid var(--primary-color);
         outline-offset: 2px;
@@ -4600,12 +5862,36 @@ class SteuertagePanel extends HTMLElement {
         .person-settings-form button[data-workday] { min-height: 36px; }
     `;
     const headerStyles = `
+      .page > :is(.top, .tabs) {
+        -webkit-backdrop-filter: blur(12px);
+        backdrop-filter: blur(12px);
+      }
+      :host(:not([data-high-contrast])) .page > :is(.top, .tabs, .calendar-view) {
+        background: var(--steuertage-card-background, var(--ha-card-background, var(--card-background-color, #fff)));
+      }
       .page .top { display: flex; align-items: center; gap: clamp(6px, 2vw, 14px); margin-block-end: 14px; }
       .page .top .app-mark { width: clamp(44px, 10vw, 60px); height: clamp(44px, 10vw, 60px); flex: none; margin: 0; }
       .page .top .brand { display: grid; flex: 1 1 auto; min-width: 0; gap: 3px; text-align: start; justify-items: start; }
       .page .top .brand h1 { font-size: clamp(18px, 4vw, 24px); white-space: normal; }
       .page .top .brand p { display: block; overflow: visible; text-align: start; }
       .page .top .top-actions { display: flex; flex: none; align-items: center; gap: 5px; }
+      .title-group { display: contents; }
+      @media (width > 650px) and (not ((hover: none) and (pointer: coarse))) {
+        .page .top .title-group {
+          display: grid;
+          grid-template-columns: max-content max-content minmax(0, 1fr);
+          align-items: center;
+          row-gap: 3px;
+          min-width: 0;
+        }
+        .page .top .brand { display: contents; }
+        .page .top .brand h1 { grid-area: 1 / 1; }
+        .page .top .brand p { grid-area: 2 / 1 / 3 / -1; }
+        .page .top .brand-meta { grid-area: 3 / 1 / 4 / -1; }
+        .page .top .top-actions { grid-area: 1 / 2; block-size: 0; margin-inline-start: 8px; }
+        .page .top .header-badge { order: 1; }
+        .berta-speech-slot { margin-inline-start: auto; }
+      }
       @media (max-width: 650px) {
         .page .top { gap: 10px; padding-inline: 8px; }
         .page .top ha-menu-button {
@@ -4649,6 +5935,7 @@ class SteuertagePanel extends HTMLElement {
       }
     `;
     const calendarStyles = `
+      .mobile-month-summary { display: none; }
       .office-site-number {
         display: inline-flex; align-items: center; justify-content: center;
         min-width: 1.1em; padding: .2em .3em; border-radius: .38em;
@@ -5107,13 +6394,11 @@ class SteuertagePanel extends HTMLElement {
           color-mix(in srgb, var(--primary-color) 15%, transparent) 76%, transparent);
       }
       @media (max-width: 650px) { .weekday-filter-hint, .weekday-column-flash { display: none; } }
-      .mobile-range-heading, .mobile-multi-toggle, .calendar-view .mobile-weekday { display: none; }
+      .mobile-multi-toggle, .calendar-view .mobile-weekday { display: none; }
       @media (max-width: 650px) {
         .calendar-view .range-filter { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; margin: 10px 0 12px; }
         .calendar-view .range-filter-heading, .calendar-view .range-filter-actions .selection-mode-controls,
         .calendar-view .range-filter-presets, .calendar-view .weekday.range-weekday { display: none; }
-        .calendar-view .mobile-range-heading { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
-        .mobile-range-heading strong { font-size: 17px; font-weight: 600; line-height: 1.2; }
         .mobile-range-count { color: var(--steuertage-muted, var(--secondary-text-color)); font-size: 11px; font-weight: 500; white-space: nowrap; }
         .calendar-view .range-filter-actions, .calendar-view .range-filter-end { display: contents; }
         .calendar-view .calendar-history-controls { grid-column: 2; grid-row: 1; display: flex; gap: 0; margin: 0; border: 1px solid var(--steuertage-divider, var(--divider-color)); border-radius: 8px; overflow: hidden; }
@@ -5154,12 +6439,59 @@ class SteuertagePanel extends HTMLElement {
         .calendar-month-stats .stat span, .calendar-month-stats .stat strong { font-size: 12px; }
         .calendar-month-stats .stat strong { font-weight: 650; }
       }
+      @media (max-width: 650px) {
+        .calendar-view .view-header { margin-block-end: 6px; }
+        .calendar-view .person-navigation { margin-block-end: 8px; }
+        .calendar-view .calendar-head { margin-block-end: 6px; }
+        .calendar-view .calendar-overview { gap: 5px 8px; margin-block-end: 6px; }
+        .calendar-view .mobile-month-summary {
+          grid-column: 1 / -1;
+          grid-row: 2;
+          box-sizing: border-box;
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 6px;
+          width: 100%;
+          min-height: 36px;
+          padding: 4px 8px;
+          color: var(--steuertage-text, var(--primary-text-color));
+          background: transparent;
+          border: 1px solid var(--steuertage-divider, var(--divider-color));
+          border-radius: 8px;
+          font: inherit;
+          font-size: 13px;
+          text-align: start;
+          cursor: pointer;
+        }
+        .mobile-month-chevron {
+          display: block; flex: 0 0 16px; width: 16px; height: 16px;
+          fill: none; stroke: currentColor; stroke-width: 1.5;
+          stroke-linecap: round; stroke-linejoin: round;
+          transform-origin: center; transition: transform 160ms ease;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .mobile-month-chevron { transition: none; }
+        }
+        .mobile-month-summary[aria-expanded='true'] .mobile-month-chevron { transform: rotate(180deg); }
+        .calendar-overview > .calendar-month-stats { grid-row: 3; margin-block-end: 0; }
+        .calendar-view .mobile-month-summary[aria-expanded='false'] + .calendar-month-stats { display: none; }
+        .calendar-view .range-filter { margin-block: 4px 6px; padding-block: 4px 0; }
+        .calendar-view .mobile-multi-toggle { grid-column: 1; grid-row: 1; min-width: 0; overflow-wrap: anywhere; }
+        .calendar-view .calendar-history-controls .history-button { width: 44px; height: 44px; }
+      }
     `;
     // Keep the stylesheet mounted so replacing the view cannot reset its scroll container.
     if (!this._styles.textContent) {
-      this._styles.textContent = ":host{display:block;height:100vh;height:100dvh;overflow-y:auto;overscroll-behavior:contain;overflow-anchor:none;color:var(--steuertage-text,var(--primary-text-color,#202124));background:var(--steuertage-page-background,var(--lovelace-background,var(--primary-background-color,#f5f6f8)));background-attachment:fixed;min-height:100vh;font-family:var(--paper-font-body1_-_font-family,Roboto,Noto,sans-serif)}.page{max-width:1050px;margin:auto;padding:24px}.top{display:flex;align-items:center;gap:14px;margin-bottom:18px;padding:12px 16px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:16px;background:var(--steuertage-card-background,var(--card-background-color));box-shadow:var(--ha-card-box-shadow,0 1px 3px rgba(0,0,0,.06))}.top .top-info-button{margin-left:auto;flex:0 0 36px}.app-mark{width:46px;height:46px;flex:0 0 46px;overflow:hidden;border-radius:12px}.app-mark img{width:100%;height:100%;object-fit:contain}.developer-credit a{color:inherit;text-decoration:none}.developer-credit a:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}.brand-meta{display:flex;gap:6px;margin-top:5px;color:var(--steuertage-muted,var(--secondary-text-color));font-size:11px}.brand{display:grid;gap:2px}.top h1{font-size:24px;font-weight:500;margin:0}.brand p{margin:0;color:var(--secondary-text-color);font-size:14px}.tabs{display:flex;gap:8px;flex-wrap:wrap;padding:5px;margin:0 0 20px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background));box-shadow:var(--ha-card-box-shadow,0 1px 2px rgba(0,0,0,.05))}.tabs button,.actions button,.month-nav,.today-nav,.multi-select-toggle,.clear-selection{font:inherit;color:var(--primary-text-color);background:var(--ha-card-background,var(--card-background-color,Canvas));border:1px solid var(--divider-color);border-radius:8px;padding:9px 14px;cursor:pointer}.tabs button{border:0;background:transparent}.tabs button.active{color:var(--primary-color);border-color:var(--primary-color);background:var(--steuertage-card-background,var(--card-background-color));box-shadow:0 1px 4px rgba(0,0,0,.12);font-weight:650}.multi-select-toggle[aria-pressed='true']{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color);font-weight:600}.selection-mode-controls{display:flex;align-items:center;gap:8px;flex:none}.clear-selection{color:var(--secondary-text-color);background:transparent}.clear-selection[hidden]{display:none}.actions button.selected-type{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color);font-weight:600;box-shadow:0 0 0 2px var(--primary-color)}.export-check{padding:8px 12px;margin:0 0 14px}.export-check h3{font-size:15px;margin:0 0 4px}.export-check .validation.ok{color:var(--success-color,#2e7d32);font-size:13px;margin:0}.export-check.has-issues{border:1px solid var(--error-color);background:var(--ha-card-background,var(--card-background-color))}.export-check.has-issues h3{color:var(--error-color)}.preset-row{display:flex;flex-wrap:wrap;gap:8px;grid-column:1/-1}.actions button.selected-type{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color);font-weight:600;box-shadow:0 0 0 2px var(--primary-color)}.export-check{padding:8px 12px;margin:0 0 14px}.export-check h3{font-size:15px;margin:0 0 4px}.export-check .validation.ok{color:var(--success-color,#2e7d32);font-size:13px;margin:0}.preset-row{display:flex;flex-wrap:wrap;gap:8px;grid-column:1/-1}.view-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin:0 0 20px}.view-header h2{font-size:26px;line-height:1.2;font-weight:650;margin:2px 0 7px;letter-spacing:-.02em}.view-header p{margin:0;color:var(--steuertage-muted,var(--secondary-text-color));font-size:14px;line-height:1.5}.eyebrow{display:block;color:var(--primary-color);font-size:11px;font-weight:700;letter-spacing:.09em;margin-bottom:4px}.header-badge{border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:999px;padding:7px 11px;color:var(--steuertage-muted,var(--secondary-text-color));font-size:12px;white-space:nowrap}.header-actions{display:flex;align-items:center;gap:8px}.info-icon-button,.dialog-close-button{display:grid;place-items:center;width:36px;height:36px;padding:0;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:50%;background:var(--steuertage-card-background,var(--card-background-color));color:var(--steuertage-text,var(--primary-text-color));font:inherit;font-size:20px;line-height:1;cursor:pointer}.info-icon-button:focus-visible,.dialog-close-button:focus-visible{border-color:var(--primary-color);outline:2px solid var(--primary-color);outline-offset:2px}.config-info-dialog{width:min(620px,calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:86vh;margin:auto;padding:0;overflow:auto;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:18px;color:var(--steuertage-text,var(--primary-text-color));box-shadow:0 18px 60px rgba(0,0,0,.3)}.config-info-dialog::backdrop{background:rgba(0,0,0,.46);backdrop-filter:blur(2px)}.config-info-dialog-content{padding:22px}.config-info-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:14px}.config-info-header h3{margin:2px 0;font-size:20px}.config-info-dialog .explanation-card{margin:0;padding:0;border:0;background:transparent;box-shadow:none}.config-info-links{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px;padding-top:16px;border-top:1px solid var(--steuertage-divider,var(--divider-color))}.config-info-links a{display:inline-flex;align-items:center;padding:9px 12px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:10px;color:var(--primary-color);text-decoration:none;font-weight:600}@media(max-width:600px){.config-info-dialog-content{padding:18px}.config-info-links a{width:100%;justify-content:center}}.config-card{padding:26px;border-radius:18px;background:var(--steuertage-card-background,var(--card-background-color,#fff));box-shadow:var(--ha-card-box-shadow,0 1px 3px rgba(0,0,0,.08))}.config-title{align-items:flex-start}.config-title h3{font-size:18px;font-weight:650}.settings-link{display:inline-flex;align-items:center;gap:6px;border-radius:9px;padding:8px 12px;background:var(--secondary-background-color,var(--primary-background-color));text-decoration:none;font-weight:600}.config-card dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:26px}.config-card dt,.config-card dd,.config-card h3{-webkit-user-select:text;user-select:text}.config-card dl>div{display:flex;flex-direction:column;justify-content:center;gap:11px;min-height:88px;padding:18px 20px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:11px;background:var(--secondary-background-color,var(--steuertage-card-background))}.config-card dt{font-size:12px;line-height:1.4;margin:0;color:var(--steuertage-muted,var(--secondary-text-color))}.config-card dd{font-size:14px;line-height:1.5;font-weight:550;margin:0;overflow-wrap:anywhere}.validation.ok{border-inline-start:3px solid var(--success-color,#43a047)}.validation.warning{border-inline-start:3px solid var(--error-color,#db4437)}.explanation-card{margin-top:20px;padding:20px;border-radius:16px}.export-period,.config-view .config-card{padding:18px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:16px;background:var(--steuertage-card-background,var(--card-background-color,#fff))}.section-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}.section-heading h3{margin:0;font-size:17px}.backup-card{margin-top:18px}.backup-card [data-backup]{font-weight:700}.export-controls{margin:12px 0 0}.preset-row{width:100%;padding:4px 0 6px}.preset-row .export-button{border-radius:999px;background:var(--secondary-background-color,var(--steuertage-card-background));font-weight:600}.export-button{transition:transform .14s ease,box-shadow .14s ease,border-color .14s ease}.export-stats .stat{border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;padding:16px;background:var(--steuertage-card-background,var(--card-background-color,#fff))}.export-stats .stat strong{font-size:24px}.export-check{border-radius:12px}.disclaimer{border-radius:0 10px 10px 0}.app-disclaimer{margin:24px 2px 8px;padding:12px 2px 0;border-top:1px solid var(--steuertage-divider,var(--divider-color));color:var(--steuertage-text,var(--primary-text-color));font-size:11px;line-height:1.55;text-align:center}@media(max-width:700px){.page{padding:14px}.view-header{gap:8px}.view-header h2{font-size:22px}.header-badge{font-size:11px}.config-card dl{grid-template-columns:1fr}.config-title{flex-direction:column}.export-period,.config-view .config-card{padding:14px}ha-card{padding:16px}}ha-card{display:block;background:var(--steuertage-card-background,var(--ha-card-background,var(--card-background-color,#fff)));color:var(--steuertage-text,var(--primary-text-color,#202124));border:1px solid var(--steuertage-divider,var(--divider-color,#dadce0));border-radius:var(--ha-card-border-radius,16px);padding:24px;box-shadow:var(--ha-card-box-shadow,0 2px 8px rgba(0,0,0,.12))}.calendar-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:16px}.calendar-head h2{flex:1;text-align:center;font-size:20px;font-weight:500;margin:0;text-transform:capitalize}.month-nav-group{display:flex;gap:6px;flex:0 0 auto}.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}.weekday{text-align:center;color:var(--secondary-text-color);font-size:13px;padding:8px 0}.legend{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:14px;color:var(--secondary-text-color);font-size:13px}.legend span{display:inline-flex;align-items:center;gap:6px}.legend-dot{width:11px;height:11px;border-radius:50%;display:inline-block}.office-dot{background:var(--info-color,#039be5)}.home-dot{background:var(--success-color,#43a047)}.vacation-dot{background:var(--warning-color,#fbc02d)}.sick-dot{background:var(--error-color,#db4437)}.tracking-dot,.automatic-dot{background:#8b5cf6}.no-work-dot{background:var(--divider-color,#9e9e9e)}.weekday.weekend-label{color:var(--secondary-text-color);font-weight:600}.day{--steuertage-muted-day-opacity:.45;position:relative;min-height:44px;border:1px solid var(--divider-color);border-radius:8px;background:var(--card-background-color);color:var(--primary-text-color);font:inherit;cursor:pointer;-webkit-user-select:none;user-select:none}.day.weekend{background:color-mix(in srgb,var(--card-background-color,Canvas) 95%,var(--primary-text-color,#202124) 5%);border-bottom:2px solid var(--divider-color)}.day.outside{opacity:var(--steuertage-muted-day-opacity)}.day.today{box-shadow:inset 0 0 0 2px var(--secondary-text-color,#6b7280)}.day.mixed .mixed-mark{position:absolute;right:4px;bottom:3px;font-size:8px;line-height:1;font-weight:700;color:var(--secondary-text-color);opacity:.8}.mixed-legend-mark{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:4px;border:1px solid var(--divider-color);font-size:9px;font-style:normal;font-weight:700;color:var(--secondary-text-color)}.mixed-tag{display:inline-block;margin-left:5px;padding:2px 6px;border:1px solid var(--divider-color);border-radius:999px;font-size:10px;font-weight:600;color:var(--secondary-text-color);white-space:nowrap}.day.manual .manual-mark{position:absolute;top:3px;right:4px;font-size:9px;line-height:1;color:var(--secondary-text-color);opacity:.78;pointer-events:none}.manual-legend-mark{display:inline-flex;align-items:center;justify-content:center;font-size:11px;line-height:1;color:var(--secondary-text-color);opacity:.8;font-style:normal}.person-tabs{display:flex;gap:8px;overflow-x:auto;margin:0 0 16px;border-bottom:1px solid var(--divider-color)}.person-tab{flex:0 0 auto;max-inline-size:100%;overflow-wrap:anywhere;font:inherit;color:var(--secondary-text-color);background:transparent;border:0;border-bottom:2px solid transparent;padding:10px 14px;cursor:pointer}.person-tab[aria-pressed='true']{color:var(--primary-color);border-bottom-color:var(--primary-color);font-weight:600}.config-card,.info-card{border:1px solid var(--divider-color);border-radius:10px;padding:16px;margin:14px 0}.config-title{display:flex;justify-content:space-between;align-items:center;gap:12px}.config-title h3,.info-card h3{margin:0 0 8px;font-size:17px;font-weight:500}.config-title a{color:var(--primary-color)}dl{margin:10px 0 0}.config-card dl>div{display:grid;grid-template-columns:minmax(130px,1fr) 2fr;gap:10px;padding:7px 0;border-top:1px solid var(--divider-color)}dt{color:var(--secondary-text-color)}dd{margin:0;overflow-wrap:anywhere}.info-card li{margin:8px 0}.export-controls{display:flex;align-items:end;flex-wrap:wrap;gap:10px;margin:16px 0}.export-controls label{display:grid;gap:5px;color:var(--secondary-text-color)}.export-controls input,.export-controls select,.export-button{font:inherit;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:7px;padding:9px 12px}.export-button{cursor:pointer}.export-button:disabled{opacity:.5;cursor:wait}.export-stats{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:16px}.muted{color:var(--secondary-text-color);font-size:13px}.disclaimer{margin-top:16px;padding:12px 14px;border-inline-start:3px solid var(--warning-color,var(--primary-color));background:var(--secondary-background-color,var(--card-background-color,Canvas));color:var(--secondary-text-color);font-size:13px;line-height:1.5}.date-range{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0}.date-range label{display:grid;gap:5px;color:var(--secondary-text-color)}.date-range input{font:inherit;color:var(--primary-text-color);background:var(--ha-card-background,var(--card-background-color,Canvas));border:1px solid var(--divider-color);border-radius:7px;padding:8px 10px}.calendar-help{margin:8px 0 16px;text-align:center;font-size:12px}.selection-instructions{margin:8px 0 12px}.validation{padding:10px 12px;border-radius:8px;margin-top:12px}.validation.ok{color:var(--success-color,var(--primary-text-color));background:var(--secondary-background-color,var(--card-background-color,Canvas))}.validation.warning{color:var(--error-color,var(--primary-text-color));background:var(--secondary-background-color,var(--card-background-color,Canvas))}.validation ul{margin-bottom:0}.checklist{padding-left:20px}.checklist li{margin:6px 0}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;padding:10px;border-bottom:1px solid var(--divider-color)}th{color:var(--secondary-text-color);font-weight:500}.needs-review{background:var(--secondary-background-color)}.tracking-row{background:var(--secondary-background-color)}.manual-tag{display:inline-block;border-radius:10px;background:var(--secondary-background-color);padding:2px 7px;font-size:12px;color:var(--secondary-text-color)}.text-button{border:0;background:transparent;color:var(--primary-color);font:inherit;cursor:pointer;padding:0}.change-history{margin-top:12px;color:var(--secondary-text-color)}.change-history ul{padding-left:20px}.change-history time{font-variant-numeric:tabular-nums}.day.type-office,.day.type-office_and_home_office{background:var(--info-color,#039be5);color:var(--text-primary-color,#fff)}.day.type-home_office{background:var(--success-color,#43a047);color:var(--text-primary-color,#fff)}.day.type-business_trip{background:#943875;color:#fff}.business-trip-dot{background:var(--steuertage-business-trip-color)}.day.type-vacation{background:var(--warning-color,#fbc02d);color:var(--primary-text-color)}.day.type-sick_leave,.day.type-needs_review{background:var(--error-color,#db4437);color:var(--text-primary-color,#fff)}.stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:0 0 16px}.stat{display:flex;flex-direction:column;gap:4px;background:var(--secondary-background-color,var(--card-background-color));border-radius:8px;padding:10px 12px}.stat span{color:var(--secondary-text-color);font-size:12px}.stat strong{font-size:20px;font-weight:500}.selection{border-top:1px solid var(--divider-color);margin-top:20px;padding-top:12px}.selection h3{font-size:17px;margin:0 0 6px}.selection p{color:var(--secondary-text-color)}.actions{display:flex;flex-wrap:wrap;gap:8px}.actions button{padding:8px 10px}.message:empty{display:none}.message{min-height:1em}ha-card>h2{font-weight:500}.page li{margin:8px 0}@media(max-width:600px){.calendar-head{gap:8px}.calendar-head h2{flex-basis:100%;order:-1}.selection-mode-controls{width:100%}.selection-mode-controls .multi-select-toggle{flex:1}.today-nav{flex:0 0 auto}.page{padding:12px}.day{min-height:38px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.export-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.config-title{align-items:flex-start;flex-direction:column}.grid{gap:3px}.tabs{overflow-x:auto}.tabs button{white-space:nowrap;padding:8px 10px}}.day.type-tracking{background:#8b5cf6;color:#fff}@keyframes steuertage-tracking-pulse{0%{box-shadow:0 0 0 0 rgba(139,92,246,.55)}70%{box-shadow:0 0 0 7px rgba(139,92,246,0)}100%{box-shadow:0 0 0 0 rgba(139,92,246,0)}}@media(max-width:650px){.page{padding:14px}.top{min-width:0}.brand{min-width:0}.brand-meta{flex-wrap:wrap}.config-card{padding:18px}.config-card dl{grid-template-columns:1fr;gap:10px}.config-card dl>div{min-height:0;padding:14px 16px}.legend-shortcuts small{width:100%;margin-left:0}}.calendar-legend{display:grid;gap:14px;margin:18px 8px 20px;padding:16px 18px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background))}.legend-status{display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px}.legend-status>span{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--steuertage-muted,var(--secondary-text-color))}.legend-status>strong{font-size:12px;color:var(--steuertage-text,var(--primary-text-color))}.legend-status small{margin-left:auto;color:var(--steuertage-muted,var(--secondary-text-color));font-size:11px}.legend-status kbd{min-width:19px;padding:2px 6px;text-align:center;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:5px;background:var(--steuertage-card-background,var(--card-background-color));font:inherit;font-size:11px;font-weight:600}.legend-pulse{font-weight:600}.legend-pulse .tracking-dot{animation:steuertage-tracking-pulse 1.8s ease-out infinite}.legend-status>.legend-divider{display:block;flex:0 0 1px;width:1px;height:16px;background:var(--steuertage-divider,var(--divider-color));opacity:.8}/* Compact, consistent configuration rows */.config-card dl{align-items:start;grid-auto-rows:minmax(0,auto);gap:12px;margin-top:20px}.config-card dl>div{display:grid;grid-template-columns:minmax(125px,.9fr) minmax(0,1.5fr);align-items:start;justify-content:initial;gap:8px 14px;min-height:0;padding:14px 16px}.config-card dt{line-height:1.35}.config-card dd{line-height:1.4}@media(max-width:700px){.config-card dl{grid-template-columns:1fr;gap:9px}.config-card dl>div{grid-template-columns:minmax(115px,.8fr) minmax(0,1.2fr);padding:12px 14px}}@media(prefers-reduced-motion:reduce){.legend-pulse .tracking-dot{animation:none}}@media(max-width:650px){.export-period .section-heading{flex-direction:column;align-items:stretch}}.backup-feedback{display:flex;align-items:flex-start;gap:12px;margin-top:16px;padding:16px;border:1px solid var(--divider-color);border-radius:14px;background:var(--secondary-background-color,var(--card-background-color))}.backup-feedback-icon{display:grid;place-items:center;width:28px;height:28px;flex:0 0 28px;border-radius:50%;font-weight:700;background:var(--info-color,#1976d2);color:var(--text-primary-color,#fff)}.backup-feedback.success{border-color:var(--success-color,#2e7d32)}.backup-feedback.success .backup-feedback-icon{background:var(--success-color,#2e7d32)}.backup-feedback.error{border-color:var(--error-color,#c62828)}.backup-feedback.error .backup-feedback-icon{background:var(--error-color,#c62828)}.backup-feedback strong{display:block;margin:2px 0 4px}.backup-feedback p{margin:0 0 10px;color:var(--secondary-text-color);line-height:1.5}.backup-actions{display:flex;flex-wrap:wrap;gap:10px}.restore-dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}.export-button.primary{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color);font-weight:600}.dialog-backdrop{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:20px;background:rgba(0,0,0,.48)}.restore-dialog{width:min(560px,100%);max-height:min(90vh,760px);overflow:auto;padding:24px;border:1px solid var(--divider-color);border-radius:18px;background:var(--card-background-color,var(--primary-background-color,Canvas));color:var(--primary-text-color);box-shadow:0 18px 60px rgba(0,0,0,.28)}.restore-dialog h3{font-size:22px;margin:4px 0 12px}.restore-summary{padding:12px 14px;border-radius:12px;background:var(--secondary-background-color,var(--primary-background-color));line-height:1.55}.restore-options{display:grid;gap:10px;margin:18px 0 0;padding:14px;border:1px solid var(--divider-color);border-radius:14px}.restore-options legend{padding:0 6px;font-weight:600}.restore-option{display:flex;align-items:flex-start;gap:12px;padding:12px;border:1px solid var(--divider-color);border-radius:12px;cursor:pointer}.restore-option:has(input:checked){border-color:var(--primary-color);box-shadow:0 0 0 1px var(--primary-color)}.restore-option input{margin:3px 0 0;accent-color:var(--primary-color)}.restore-option span{display:grid;gap:4px}.restore-option small{color:var(--secondary-text-color);line-height:1.45}.restore-progress{color:var(--primary-color);font-weight:600}.open-review-card{display:grid;gap:10px;margin:16px 0;padding:14px 16px;border:1px solid var(--divider-color);border-radius:14px;background:var(--secondary-background-color,var(--card-background-color))}.open-review-heading{display:flex;align-items:center;justify-content:space-between}.open-review-heading>div{display:grid;gap:3px}.open-review-heading strong{font-size:15px}.open-review-count{display:grid;place-items:center;min-width:30px;height:30px;padding:0 8px;border-radius:16px;background:var(--warning-color,#ed9b00);color:var(--text-primary-color,#fff);font-weight:700}.open-review-days{display:flex;flex-wrap:wrap;gap:8px}.review-day-chip{display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--divider-color);border-radius:10px;color:var(--primary-text-color);background:var(--card-background-color);font:inherit;text-align:left;cursor:pointer}.review-day-chip small{color:var(--secondary-text-color)}.review-day-chip.needs-review{border-color:var(--error-color,#c62828)}.review-day-chip.tracking{border-color:var(--primary-color)}.review-more{align-self:center;color:var(--secondary-text-color);font-size:13px}.open-review-card.all-clear{display:flex;align-items:center;gap:10px;color:var(--success-color,#2e7d32)}.open-review-card.all-clear strong,.open-review-card.all-clear small{display:block}.open-review-card.all-clear small{margin-top:3px;color:var(--secondary-text-color)}.open-review-check{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--success-color,#2e7d32);color:var(--text-primary-color,#fff);font-weight:700}@media(max-width:600px){.restore-dialog{padding:18px}.restore-dialog-actions{flex-direction:column-reverse}.restore-dialog-actions button{width:100%}}.app-disclaimer{display:grid;justify-items:center;gap:5px;max-width:820px;margin:30px auto 12px;padding:16px 14px 4px;border-top:1px solid var(--steuertage-divider,var(--divider-color));color:var(--steuertage-text,var(--primary-text-color));font-size:11px;line-height:1.55;text-align:center}.app-disclaimer p{margin:0}.disclaimer-label{color:var(--steuertage-text,var(--primary-text-color));font-size:11px;font-weight:700;letter-spacing:.1em}.disclaimer-caveat{font-weight:600}.calendar-head{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;justify-content:initial;flex-wrap:initial}.selection-mode-controls{grid-column:1;justify-self:start;min-width:0}.calendar-head h2{grid-column:2;min-width:max-content;flex:none}.calendar-navigation{grid-column:3;justify-self:end;display:flex;align-items:center;gap:6px}.data-disclosure{margin:12px 0;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background,var(--card-background-color)))}.data-disclosure>summary{display:grid;grid-template-columns:minmax(0,1fr) clamp(100px,30vw,140px) 16px;align-items:center;gap:12px;padding:15px 18px;cursor:pointer;font-weight:600;list-style:none}.data-disclosure>summary::-webkit-details-marker{display:none}.data-disclosure>summary:after{content:'⌄';justify-self:end;color:var(--secondary-text-color);font-size:18px;transition:transform .16s ease}.data-disclosure[open]>summary:after{transform:rotate(180deg)}.data-disclosure>summary small{margin:0;color:var(--secondary-text-color);font-size:12px;font-weight:500;text-align:center}.data-disclosure[open]>summary{border-bottom:1px solid var(--steuertage-divider,var(--divider-color))}.disclosure-content{padding:4px 16px 16px}.disclosure-content>p:first-child{margin-top:12px}.change-log-list{display:grid;gap:8px;margin:12px 0 0;padding:0;list-style:none}.change-log-list li{display:flex;align-items:center;padding:11px 12px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:10px}.change-log-list li span{display:grid;gap:4px}.change-log-list small{color:var(--secondary-text-color)}@media(max-width:600px){.calendar-head{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:6px}.selection-mode-controls{width:auto}.calendar-head h2{grid-column:2;flex-basis:auto;font-size:16px}.calendar-navigation{gap:4px}.app-disclaimer{margin-top:24px;padding-inline:6px}.data-disclosure>summary{padding:13px 14px;grid-template-columns:minmax(0,1fr) clamp(94px,30vw,120px) 16px}.disclosure-content{padding:4px 10px 12px}}.range-filter{display:grid;gap:10px;margin:14px 0;padding:14px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background,var(--card-background-color)))}.range-filter-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.range-filter-heading>div:first-child{display:grid;gap:3px}.range-filter-heading small,.range-filter>small{color:var(--secondary-text-color);font-size:12px}.range-filter-presets{display:flex;flex-wrap:wrap;gap:6px}.range-filter button{font:inherit;color:var(--primary-text-color);border:1px solid var(--divider-color);border-radius:999px;background:var(--card-background-color);padding:6px 10px;cursor:pointer}@media(max-width:600px){.range-filter-heading{align-items:flex-start;flex-direction:column}.range-filter-presets{width:100%}.range-filter-presets button{flex:1}}.top .data-management-button{margin-left:auto;flex:0 0 36px}.top .top-info-button{margin-left:0;flex:0 0 36px}.data-management-dialog{width:min(680px,calc(100vw - 32px));max-width:none;max-height:min(90dvh,900px);margin:auto;padding:0;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:20px;color:var(--steuertage-text,var(--primary-text-color));box-shadow:var(--ha-card-box-shadow,0 16px 48px rgba(0,0,0,.28));overflow:auto}.data-management-dialog::backdrop{background:rgba(0,0,0,.48);backdrop-filter:blur(2px)}.data-management-content{padding:24px}.data-management-header{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin-bottom:18px}.data-management-header h2{margin:4px 0;font-size:22px}.data-management-header p{margin:4px 0;color:var(--secondary-text-color);line-height:1.45}.data-management-dialog .backup-card,.restore-review-card{display:grid;gap:12px;padding:18px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--card-background-color))}.data-management-dialog .backup-card p,.restore-review-card p{margin:0;line-height:1.55}.data-management-dialog .backup-actions{margin-top:4px}.backup-launch{display:flex;justify-content:flex-end;margin:20px 0}.data-management-dialog .restore-options{margin:8px 0}.data-management-dialog .restore-dialog-actions{margin-top:16px}@media(max-width:600px){.data-management-content{padding:18px}.data-management-header h2{font-size:19px}.data-management-dialog .backup-actions{display:grid}.data-management-dialog .backup-actions button{width:100%}.data-management-dialog .restore-dialog-actions{flex-direction:column-reverse}.data-management-dialog .restore-dialog-actions button{width:100%}}.type-symbol svg{display:block;width:17px;height:17px;fill:currentColor}@media(max-width:650px){.top{display:grid;grid-template-columns:36px 40px minmax(0,1fr);grid-template-rows:auto auto;align-items:center;gap:8px 10px;padding:12px}.top ha-menu-button{grid-column:1;grid-row:1}.top .app-mark{grid-column:2;grid-row:1;width:40px;height:40px;flex:0 0 40px}.top .brand{grid-column:3;grid-row:1;min-width:0;gap:3px}.top .brand h1{font-size:20px;line-height:1.15}.top .brand p{font-size:12px;line-height:1.35}.top .brand-meta{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:10px}.top .data-management-button{grid-column:2;grid-row:2;justify-self:end;margin:0;flex:0 0 36px}.top .top-info-button{grid-column:3;grid-row:2;justify-self:end;margin:0;flex:0 0 36px}}.config-card{box-shadow:none;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background,var(--card-background-color)))}.config-card dl>div{box-shadow:none}.top-actions{display:flex;align-items:center;gap:8px;margin-left:auto;flex:0 0 auto}.top .data-management-button,.top .top-info-button{margin:0;flex:0 0 36px}.dialog-close-header>.dialog-close-button,.config-info-dialog [data-remove-computer]{box-sizing:border-box;flex:0 0 36px;min-width:36px;min-height:36px;aspect-ratio:1;border-radius:50%}@media(max-width:650px){.top .top-actions{grid-column:3;grid-row:2;justify-self:end;margin:0}.top .data-management-button,.top .top-info-button{margin:0;flex:0 0 36px}}@media(max-width:650px){:host{height:auto;min-height:100dvh;overflow-y:visible;overscroll-behavior:auto}.page{box-sizing:border-box;min-height:100dvh;padding-bottom:max(10px,env(safe-area-inset-bottom,0px))}.range-filter{display:none}.app-disclaimer{margin-bottom:0}}@media(max-width:650px){.top{grid-template-columns:36px minmax(0,1fr);grid-template-rows:auto auto auto auto;align-items:start}.top ha-menu-button{grid-column:1;grid-row:1;align-self:start}.top .app-mark{grid-column:1/-1;grid-row:2;justify-self:center;width:40px;height:40px;flex:0 0 40px;margin-top:4px}.top .brand{grid-column:1/-1;grid-row:3;min-width:0;gap:3px;text-align:center;justify-items:center}.top .brand h1{font-size:20px;line-height:1.15}.top .brand p{font-size:12px;line-height:1.35}.top .brand-meta{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 10px;font-size:10px}.top .top-actions{grid-column:1/-1;grid-row:4;justify-self:end;margin:10px 0 0}}.app-version-meta{display:none}@media(max-width:650px){.top{grid-template-columns:36px 34px minmax(0,1fr) 72px;grid-template-rows:32px auto;align-items:center;gap:6px;padding:8px 10px;margin-bottom:12px}.top ha-menu-button{grid-column:1;grid-row:1;align-self:center;justify-self:center;width:32px;height:32px;--mdc-icon-size:20px}.top .top-actions{grid-column:3/-1;grid-row:1;justify-self:end;margin:0;gap:4px}.top .app-mark{grid-column:1;grid-row:2;justify-self:start;width:34px;height:34px;flex:0 0 34px;margin:0}.top .brand{grid-column:2/-1;grid-row:2;align-self:center;min-width:0;gap:2px;text-align:left;justify-items:start}.top .brand h1{font-size:17px;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.top .brand p{display:-webkit-box;min-width:0;max-width:100%;overflow:hidden;font-size:11px;line-height:1.2;-webkit-line-clamp:2;-webkit-box-orient:vertical}.top .brand-meta{display:none}.top .info-icon-button{width:32px;height:32px;min-width:32px;min-height:32px;flex:0 0 32px;font-size:17px}.app-version-meta{display:grid;gap:2px;margin:8px 0 0;text-align:center;font-size:10px;line-height:1.4}.range-filter-count{display:none}}@media(max-width:650px){.top{display:grid;box-sizing:border-box;grid-template-columns:38px minmax(0,1fr);grid-template-rows:38px auto;align-items:center;column-gap:12px;row-gap:10px;padding:12px 14px;margin:0 0 14px;min-width:0}.top ha-menu-button{grid-column:1;grid-row:1;justify-self:start;align-self:center;width:36px;height:36px;--mdc-icon-size:22px}.top .top-actions{grid-column:2;grid-row:1;justify-self:end;align-self:center;display:flex;gap:8px;margin:0;min-width:0}.top .data-management-button,.top .top-info-button,.top .info-icon-button{box-sizing:border-box;width:36px;height:36px;min-width:36px;min-height:36px;flex:0 0 36px;margin:0}.top .app-mark{grid-column:1;grid-row:2;justify-self:start;align-self:center;width:38px;height:38px;flex:0 0 38px;margin:0}.top .brand{grid-column:2;grid-row:2;align-self:center;justify-self:stretch;display:grid;min-width:0;max-width:100%;gap:4px;text-align:left;justify-items:start}.top .brand h1{margin:0;font-size:18px;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.top .brand p{display:-webkit-box;min-width:0;max-width:100%;margin:0;overflow:hidden;font-size:11px;line-height:1.3;-webkit-line-clamp:2;-webkit-box-orient:vertical}.top .brand-meta{display:none}.range-filter{display:grid;gap:0;margin:10px 0;padding:0;border:0;background:transparent}.range-filter-count{display:block;padding:8px 12px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:10px;background:var(--secondary-background-color,var(--steuertage-card-background,var(--card-background-color)));color:var(--primary-text-color);font-size:13px;font-weight:600;text-align:center}.range-filter-heading,.range-filter>small{display:none}.app-version-meta{margin:8px 0 0}}" + headerStyles + calendarStyles + buttonHoverStyles;
+      this._styles.textContent = ":host{display:block;height:100vh;height:100dvh;overflow-y:auto;overscroll-behavior:contain;overflow-anchor:none;color:var(--steuertage-text,var(--primary-text-color,#202124));background:var(--steuertage-page-background,var(--lovelace-background,var(--primary-background-color,#f5f6f8)));background-attachment:fixed;min-height:100vh;font-family:var(--paper-font-body1_-_font-family,Roboto,Noto,sans-serif)}.page{max-width:1050px;margin:auto;padding:24px}.top{display:flex;align-items:center;gap:14px;margin-bottom:18px;padding:12px 16px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:16px;background:var(--steuertage-card-background,var(--card-background-color));box-shadow:var(--ha-card-box-shadow,0 1px 3px rgba(0,0,0,.06))}.top .top-info-button{margin-left:auto;flex:0 0 36px}.app-mark{width:46px;height:46px;flex:0 0 46px;overflow:hidden;border-radius:12px}.app-mark img{width:100%;height:100%;object-fit:contain}.developer-credit a{color:inherit;text-decoration:none}.developer-credit a:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}.brand-meta{display:flex;gap:6px;margin-top:5px;color:var(--steuertage-muted,var(--secondary-text-color));font-size:11px}.brand{display:grid;gap:2px}.top h1{font-size:24px;font-weight:500;margin:0}.brand p{margin:0;color:var(--secondary-text-color);font-size:14px}.tabs{display:flex;gap:8px;flex-wrap:wrap;padding:5px;margin:0 0 20px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background));box-shadow:var(--ha-card-box-shadow,0 1px 2px rgba(0,0,0,.05))}.tabs button,.actions button,.month-nav,.today-nav,.multi-select-toggle,.clear-selection{font:inherit;color:var(--primary-text-color);background:var(--ha-card-background,var(--card-background-color,Canvas));border:1px solid var(--divider-color);border-radius:8px;padding:9px 14px;cursor:pointer}.tabs button{border:0;background:transparent}.tabs button.active{color:var(--primary-color);border-color:var(--primary-color);background:var(--steuertage-card-background,var(--card-background-color));box-shadow:0 1px 4px rgba(0,0,0,.12);font-weight:650}.multi-select-toggle[aria-pressed='true']{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color);font-weight:600}.selection-mode-controls{display:flex;align-items:center;gap:8px;flex:none}.clear-selection{color:var(--secondary-text-color);background:transparent}.clear-selection[hidden]{display:none}.actions button.selected-type{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color);font-weight:600;box-shadow:0 0 0 2px var(--primary-color)}.export-check{padding:8px 12px;margin:0 0 14px}.export-check h3{font-size:15px;margin:0 0 4px}.export-check .validation.ok{color:var(--success-color,#2e7d32);font-size:13px;margin:0}.export-check.has-issues{border:1px solid var(--error-color);background:var(--ha-card-background,var(--card-background-color))}.export-check.has-issues h3{color:var(--error-color)}.preset-row{display:flex;flex-wrap:wrap;gap:8px;grid-column:1/-1}.actions button.selected-type{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color);font-weight:600;box-shadow:0 0 0 2px var(--primary-color)}.export-check{padding:8px 12px;margin:0 0 14px}.export-check h3{font-size:15px;margin:0 0 4px}.export-check .validation.ok{color:var(--success-color,#2e7d32);font-size:13px;margin:0}.preset-row{display:flex;flex-wrap:wrap;gap:8px;grid-column:1/-1}.view-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin:0 0 20px}.view-header h2{font-size:26px;line-height:1.2;font-weight:650;margin:2px 0 7px;letter-spacing:-.02em}.view-header p{margin:0;color:var(--steuertage-muted,var(--secondary-text-color));font-size:14px;line-height:1.5}.eyebrow{display:block;color:var(--primary-color);font-size:11px;font-weight:700;letter-spacing:.09em;margin-bottom:4px}.header-badge{border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:999px;padding:7px 11px;color:var(--steuertage-muted,var(--secondary-text-color));font-size:12px;white-space:nowrap}.header-actions{display:flex;align-items:center;gap:8px}.info-icon-button,.dialog-close-button{display:grid;place-items:center;width:36px;height:36px;padding:0;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:50%;background:var(--steuertage-card-background,var(--card-background-color));color:var(--steuertage-text,var(--primary-text-color));font:inherit;font-size:20px;line-height:1;cursor:pointer}.info-icon-button:focus-visible,.dialog-close-button:focus-visible{border-color:var(--primary-color);outline:2px solid var(--primary-color);outline-offset:2px}.config-info-dialog{width:min(620px,calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:86vh;margin:auto;padding:0;overflow:auto;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:18px;color:var(--steuertage-text,var(--primary-text-color));box-shadow:0 18px 60px rgba(0,0,0,.3)}.config-info-dialog::backdrop{background:rgba(0,0,0,.46);backdrop-filter:blur(2px)}.config-info-dialog-content{padding:22px}.config-info-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:14px}.config-info-header h3{margin:2px 0;font-size:20px}.config-info-dialog .explanation-card{margin:0;padding:0;border:0;background:transparent;box-shadow:none}.config-info-links{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px;padding-top:16px;border-top:1px solid var(--steuertage-divider,var(--divider-color))}.config-info-links a{display:inline-flex;align-items:center;padding:9px 12px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:10px;color:var(--primary-color);text-decoration:none;font-weight:600}@media(max-width:600px){.config-info-dialog-content{padding:18px}.config-info-links a{width:100%;justify-content:center}}.config-card{padding:26px;border-radius:18px;background:var(--steuertage-card-background,var(--card-background-color,#fff));box-shadow:var(--ha-card-box-shadow,0 1px 3px rgba(0,0,0,.08))}.config-title{align-items:flex-start}.config-title h3{font-size:18px;font-weight:650}.settings-link{display:inline-flex;align-items:center;gap:6px;border-radius:9px;padding:8px 12px;background:var(--secondary-background-color,var(--primary-background-color));text-decoration:none;font-weight:600}.config-card dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:26px}.config-card dt,.config-card dd,.config-card h3{-webkit-user-select:text;user-select:text}.config-card dl>div{display:flex;flex-direction:column;justify-content:center;gap:11px;min-height:88px;padding:18px 20px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:11px;background:var(--secondary-background-color,var(--steuertage-card-background))}.config-card dt{font-size:12px;line-height:1.4;margin:0;color:var(--steuertage-muted,var(--secondary-text-color))}.config-card dd{font-size:14px;line-height:1.5;font-weight:550;margin:0;overflow-wrap:anywhere}.validation.ok{border-inline-start:3px solid var(--success-color,#43a047)}.validation.warning{border-inline-start:3px solid var(--error-color,#db4437)}.explanation-card{margin-top:20px;padding:20px;border-radius:16px}.export-period,.config-view .config-card{padding:18px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:16px;background:var(--steuertage-card-background,var(--card-background-color,#fff))}.section-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}.section-heading h3,.personalization .section-heading h4{margin:0;font-size:17px}.backup-card{margin-top:18px}.backup-card [data-backup]{font-weight:700}.export-controls{margin:12px 0 0}.preset-row{width:100%;padding:4px 0 6px}.preset-row .export-button{border-radius:999px;background:var(--secondary-background-color,var(--steuertage-card-background));font-weight:600}.export-button{transition:transform .14s ease,box-shadow .14s ease,border-color .14s ease}.export-stats .stat{border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;padding:16px;background:var(--steuertage-card-background,var(--card-background-color,#fff))}.export-stats .stat strong{font-size:24px}.export-check{border-radius:12px}.disclaimer{border-radius:0 10px 10px 0}.app-disclaimer{margin:24px 2px 8px;padding:12px 2px 0;border-top:1px solid var(--steuertage-divider,var(--divider-color));color:var(--steuertage-text,var(--primary-text-color));font-size:11px;line-height:1.55;text-align:center}@media(max-width:700px){.page{padding:14px}.view-header{gap:8px}.view-header h2{font-size:22px}.header-badge{font-size:11px}.config-card dl{grid-template-columns:1fr}.config-title{flex-direction:column}.export-period,.config-view .config-card{padding:14px}ha-card{padding:16px}}ha-card{display:block;background:var(--steuertage-card-background,var(--ha-card-background,var(--card-background-color,#fff)));color:var(--steuertage-text,var(--primary-text-color,#202124));border:1px solid var(--steuertage-divider,var(--divider-color,#dadce0));border-radius:var(--ha-card-border-radius,16px);padding:24px;box-shadow:var(--ha-card-box-shadow,0 2px 8px rgba(0,0,0,.12))}.calendar-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:16px}.calendar-head h2{flex:1;text-align:center;font-size:20px;font-weight:500;margin:0;text-transform:capitalize}.month-nav-group{display:flex;gap:6px;flex:0 0 auto}.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}.weekday{text-align:center;color:var(--secondary-text-color);font-size:13px;padding:8px 0}.legend{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:14px;color:var(--secondary-text-color);font-size:13px}.legend span{display:inline-flex;align-items:center;gap:6px}.legend-dot{width:11px;height:11px;border-radius:50%;display:inline-block}.office-dot{background:var(--info-color,#039be5)}.home-dot{background:var(--success-color,#43a047)}.vacation-dot{background:var(--warning-color,#fbc02d)}.sick-dot{background:var(--error-color,#db4437)}.tracking-dot,.automatic-dot{background:#8b5cf6}.no-work-dot{background:var(--divider-color,#9e9e9e)}.weekday.weekend-label{color:var(--secondary-text-color);font-weight:600}.day{--steuertage-muted-day-opacity:.45;position:relative;min-height:44px;border:1px solid var(--divider-color);border-radius:8px;background:var(--card-background-color);color:var(--primary-text-color);font:inherit;cursor:pointer;-webkit-user-select:none;user-select:none}.day.weekend{background:color-mix(in srgb,var(--card-background-color,Canvas) 95%,var(--primary-text-color,#202124) 5%);border-bottom:2px solid var(--divider-color)}.day.outside{opacity:var(--steuertage-muted-day-opacity)}.day.today{box-shadow:inset 0 0 0 2px var(--secondary-text-color,#6b7280)}.day.mixed .mixed-mark{position:absolute;right:4px;bottom:3px;font-size:8px;line-height:1;font-weight:700;color:var(--secondary-text-color);opacity:.8}.mixed-legend-mark{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:4px;border:1px solid var(--divider-color);font-size:9px;font-style:normal;font-weight:700;color:var(--secondary-text-color)}.mixed-tag{display:inline-block;margin-left:5px;padding:2px 6px;border:1px solid var(--divider-color);border-radius:999px;font-size:10px;font-weight:600;color:var(--secondary-text-color);white-space:nowrap}.day.manual .manual-mark{position:absolute;top:3px;right:4px;font-size:9px;line-height:1;color:var(--secondary-text-color);opacity:.78;pointer-events:none}.manual-legend-mark{display:inline-flex;align-items:center;justify-content:center;font-size:11px;line-height:1;color:var(--secondary-text-color);opacity:.8;font-style:normal}.person-tabs{display:flex;gap:8px;overflow-x:auto;margin:0 0 16px;border-bottom:1px solid var(--divider-color)}.person-tab{flex:0 0 auto;max-inline-size:100%;overflow-wrap:anywhere;font:inherit;color:var(--secondary-text-color);background:transparent;border:0;border-bottom:2px solid transparent;padding:10px 14px;cursor:pointer}.person-tab[aria-pressed='true']{color:var(--primary-color);border-bottom-color:var(--primary-color);font-weight:600}.config-card,.info-card{border:1px solid var(--divider-color);border-radius:10px;padding:16px;margin:14px 0}.config-title{display:flex;justify-content:space-between;align-items:center;gap:12px}.config-title h3,.info-card h3{margin:0 0 8px;font-size:17px;font-weight:500}.config-title a{color:var(--primary-color)}dl{margin:10px 0 0}.config-card dl>div{display:grid;grid-template-columns:minmax(130px,1fr) 2fr;gap:10px;padding:7px 0;border-top:1px solid var(--divider-color)}dt{color:var(--secondary-text-color)}dd{margin:0;overflow-wrap:anywhere}.info-card li{margin:8px 0}.export-controls{display:flex;align-items:end;flex-wrap:wrap;gap:10px;margin:16px 0}.export-controls label{display:grid;gap:5px;color:var(--secondary-text-color)}.export-controls input,.export-controls select,.export-button{font:inherit;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:7px;padding:9px 12px}.export-button{cursor:pointer}.export-button:disabled{opacity:.5;cursor:wait}.export-stats{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:16px}.muted{color:var(--secondary-text-color);font-size:13px}.disclaimer{margin-top:16px;padding:12px 14px;border-inline-start:3px solid var(--warning-color,var(--primary-color));background:var(--secondary-background-color,var(--card-background-color,Canvas));color:var(--secondary-text-color);font-size:13px;line-height:1.5}.date-range{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0}.date-range label{display:grid;gap:5px;color:var(--secondary-text-color)}.date-range input{font:inherit;color:var(--primary-text-color);background:var(--ha-card-background,var(--card-background-color,Canvas));border:1px solid var(--divider-color);border-radius:7px;padding:8px 10px}.calendar-help{margin:8px 0 16px;text-align:center;font-size:12px}.selection-instructions{margin:8px 0 12px}.validation{padding:10px 12px;border-radius:8px;margin-top:12px}.validation.ok{color:var(--success-color,var(--primary-text-color));background:var(--secondary-background-color,var(--card-background-color,Canvas))}.validation.warning{color:var(--error-color,var(--primary-text-color));background:var(--secondary-background-color,var(--card-background-color,Canvas))}.validation ul{margin-bottom:0}.checklist{padding-left:20px}.checklist li{margin:6px 0}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;padding:10px;border-bottom:1px solid var(--divider-color)}th{color:var(--secondary-text-color);font-weight:500}.needs-review{background:var(--secondary-background-color)}.tracking-row{background:var(--secondary-background-color)}.manual-tag{display:inline-block;border-radius:10px;background:var(--secondary-background-color);padding:2px 7px;font-size:12px;color:var(--secondary-text-color)}.text-button{border:0;background:transparent;color:var(--primary-color);font:inherit;cursor:pointer;padding:0}.change-history{margin-top:12px;color:var(--secondary-text-color)}.change-history ul{padding-left:20px}.change-history time{font-variant-numeric:tabular-nums}.day.type-office,.day.type-office_and_home_office{background:var(--info-color,#039be5);color:var(--text-primary-color,#fff)}.day.type-home_office{background:var(--success-color,#43a047);color:var(--text-primary-color,#fff)}.day.type-business_trip{background:#943875;color:#fff}.business-trip-dot{background:var(--steuertage-business-trip-color)}.day.type-vacation{background:var(--warning-color,#fbc02d);color:var(--primary-text-color)}.day.type-sick_leave,.day.type-needs_review{background:var(--error-color,#db4437);color:var(--text-primary-color,#fff)}.stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:0 0 16px}.stat{display:flex;flex-direction:column;gap:4px;background:var(--secondary-background-color,var(--card-background-color));border-radius:8px;padding:10px 12px}.stat span{color:var(--secondary-text-color);font-size:12px}.stat strong{font-size:20px;font-weight:500}.selection{border-top:1px solid var(--divider-color);margin-top:20px;padding-top:12px}.selection h3{font-size:17px;margin:0 0 6px}.selection p{color:var(--secondary-text-color)}.actions{display:flex;flex-wrap:wrap;gap:8px}.actions button{padding:8px 10px}.message:empty{display:none}.message{min-height:1em}ha-card>h2{font-weight:500}.page li{margin:8px 0}@media(max-width:600px){.calendar-head{gap:8px}.calendar-head h2{flex-basis:100%;order:-1}.selection-mode-controls{width:100%}.selection-mode-controls .multi-select-toggle{flex:1}.today-nav{flex:0 0 auto}.page{padding:12px}.day{min-height:38px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.export-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.config-title{align-items:flex-start;flex-direction:column}.grid{gap:3px}.tabs{overflow-x:auto}.tabs button{white-space:nowrap;padding:8px 10px}}.day.type-tracking{background:#8b5cf6;color:#fff}@keyframes steuertage-tracking-pulse{0%{box-shadow:0 0 0 0 rgba(139,92,246,.55)}70%{box-shadow:0 0 0 7px rgba(139,92,246,0)}100%{box-shadow:0 0 0 0 rgba(139,92,246,0)}}@media(max-width:650px){.page{padding:14px}.top{min-width:0}.brand{min-width:0}.brand-meta{flex-wrap:wrap}.config-card{padding:18px}.config-card dl{grid-template-columns:1fr;gap:10px}.config-card dl>div{min-height:0;padding:14px 16px}.legend-shortcuts small{width:100%;margin-left:0}}.calendar-legend{display:grid;gap:14px;margin:18px 8px 20px;padding:16px 18px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background))}.legend-status{display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px}.legend-status>span{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--steuertage-muted,var(--secondary-text-color))}.legend-status>strong{font-size:12px;color:var(--steuertage-text,var(--primary-text-color))}.legend-status small{margin-left:auto;color:var(--steuertage-muted,var(--secondary-text-color));font-size:11px}.legend-status kbd{min-width:19px;padding:2px 6px;text-align:center;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:5px;background:var(--steuertage-card-background,var(--card-background-color));font:inherit;font-size:11px;font-weight:600}.legend-pulse{font-weight:600}.legend-pulse .tracking-dot{animation:steuertage-tracking-pulse 1.8s ease-out infinite}.legend-status>.legend-divider{display:block;flex:0 0 1px;width:1px;height:16px;background:var(--steuertage-divider,var(--divider-color));opacity:.8}/* Compact, consistent configuration rows */.config-card dl{align-items:start;grid-auto-rows:minmax(0,auto);gap:12px;margin-top:20px}.config-card dl>div{display:grid;grid-template-columns:minmax(125px,.9fr) minmax(0,1.5fr);align-items:start;justify-content:initial;gap:8px 14px;min-height:0;padding:14px 16px}.config-card dt{line-height:1.35}.config-card dd{line-height:1.4}@media(max-width:700px){.config-card dl{grid-template-columns:1fr;gap:9px}.config-card dl>div{grid-template-columns:minmax(115px,.8fr) minmax(0,1.2fr);padding:12px 14px}}@media(prefers-reduced-motion:reduce){.legend-pulse .tracking-dot{animation:none}}@media(max-width:650px){.export-period .section-heading{flex-direction:column;align-items:stretch}}.backup-feedback{display:flex;align-items:flex-start;gap:12px;margin-top:16px;padding:16px;border:1px solid var(--divider-color);border-radius:14px;background:var(--secondary-background-color,var(--card-background-color))}.backup-feedback-icon{display:grid;place-items:center;width:28px;height:28px;flex:0 0 28px;border-radius:50%;font-weight:700;background:var(--info-color,#1976d2);color:var(--text-primary-color,#fff)}.backup-feedback.success{border-color:var(--success-color,#2e7d32)}.backup-feedback.success .backup-feedback-icon{background:var(--success-color,#2e7d32)}.backup-feedback.error{border-color:var(--error-color,#c62828)}.backup-feedback.error .backup-feedback-icon{background:var(--error-color,#c62828)}.backup-feedback strong{display:block;margin:2px 0 4px}.backup-feedback p{margin:0 0 10px;color:var(--secondary-text-color);line-height:1.5}.backup-actions{display:flex;flex-wrap:wrap;gap:10px}.restore-dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}.export-button.primary{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color);font-weight:600}.dialog-backdrop{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:20px;background:rgba(0,0,0,.48)}.restore-dialog{width:min(560px,100%);max-height:min(90vh,760px);overflow:auto;padding:24px;border:1px solid var(--divider-color);border-radius:18px;background:var(--card-background-color,var(--primary-background-color,Canvas));color:var(--primary-text-color);box-shadow:0 18px 60px rgba(0,0,0,.28)}.restore-dialog h3{font-size:22px;margin:4px 0 12px}.restore-summary{padding:12px 14px;border-radius:12px;background:var(--secondary-background-color,var(--primary-background-color));line-height:1.55}.restore-options{display:grid;gap:10px;margin:18px 0 0;padding:14px;border:1px solid var(--divider-color);border-radius:14px}.restore-options legend{padding:0 6px;font-weight:600}.restore-option{display:flex;align-items:flex-start;gap:12px;padding:12px;border:1px solid var(--divider-color);border-radius:12px;cursor:pointer}.restore-option:has(input:checked){border-color:var(--primary-color);box-shadow:0 0 0 1px var(--primary-color)}.restore-option input{margin:3px 0 0;accent-color:var(--primary-color)}.restore-option span{display:grid;gap:4px}.restore-option small{color:var(--secondary-text-color);line-height:1.45}.restore-progress{color:var(--primary-color);font-weight:600}.open-review-card{display:grid;gap:10px;margin:16px 0;padding:14px 16px;border:1px solid var(--divider-color);border-radius:14px;background:var(--secondary-background-color,var(--card-background-color))}.open-review-heading{display:flex;align-items:center;justify-content:space-between}.open-review-heading>div{display:grid;gap:3px}.open-review-heading strong{font-size:15px}.open-review-count{display:grid;place-items:center;min-width:30px;height:30px;padding:0 8px;border-radius:16px;background:var(--warning-color,#ed9b00);color:var(--text-primary-color,#fff);font-weight:700}.open-review-days{display:flex;flex-wrap:wrap;gap:8px}.review-day-chip{display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--divider-color);border-radius:10px;color:var(--primary-text-color);background:var(--card-background-color);font:inherit;text-align:left;cursor:pointer}.review-day-chip small{color:var(--secondary-text-color)}.review-day-chip.needs-review{border-color:var(--error-color,#c62828)}.review-day-chip.tracking{border-color:var(--primary-color)}.review-more{align-self:center;color:var(--secondary-text-color);font-size:13px}.open-review-card.all-clear{display:flex;align-items:center;gap:10px;color:var(--success-color,#2e7d32)}.open-review-card.all-clear strong,.open-review-card.all-clear small{display:block}.open-review-card.all-clear small{margin-top:3px;color:var(--secondary-text-color)}.open-review-check{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--success-color,#2e7d32);color:var(--text-primary-color,#fff);font-weight:700}@media(max-width:600px){.restore-dialog{padding:18px}.restore-dialog-actions{flex-direction:column-reverse}.restore-dialog-actions button{width:100%}}.app-disclaimer{display:grid;justify-items:center;gap:5px;max-width:820px;margin:30px auto 12px;padding:16px 14px 4px;border-top:1px solid var(--steuertage-divider,var(--divider-color));color:var(--steuertage-text,var(--primary-text-color));font-size:11px;line-height:1.55;text-align:center}.app-disclaimer p{margin:0}.disclaimer-label{color:var(--steuertage-text,var(--primary-text-color));font-size:11px;font-weight:700;letter-spacing:.1em}.disclaimer-caveat{font-weight:600}.calendar-head{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;justify-content:initial;flex-wrap:initial}.selection-mode-controls{grid-column:1;justify-self:start;min-width:0}.calendar-head h2{grid-column:2;min-width:max-content;flex:none}.calendar-navigation{grid-column:3;justify-self:end;display:flex;align-items:center;gap:6px}.data-disclosure{margin:12px 0;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background,var(--card-background-color)))}.data-disclosure>summary{display:grid;grid-template-columns:minmax(0,1fr) clamp(100px,30vw,140px) 16px;align-items:center;gap:12px;padding:15px 18px;cursor:pointer;font-weight:600;list-style:none}.data-disclosure>summary::-webkit-details-marker{display:none}.data-disclosure>summary:after{content:'⌄';justify-self:end;color:var(--secondary-text-color);font-size:18px;transition:transform .16s ease}.data-disclosure[open]>summary:after{transform:rotate(180deg)}.data-disclosure>summary small{margin:0;color:var(--secondary-text-color);font-size:12px;font-weight:500;text-align:center}.data-disclosure[open]>summary{border-bottom:1px solid var(--steuertage-divider,var(--divider-color))}.disclosure-content{padding:4px 16px 16px}.disclosure-content>p:first-child{margin-top:12px}.change-log-list{display:grid;gap:8px;margin:12px 0 0;padding:0;list-style:none}.change-log-list li{display:flex;align-items:center;padding:11px 12px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:10px}.change-log-list li span{display:grid;gap:4px}.change-log-list small{color:var(--secondary-text-color)}@media(max-width:600px){.calendar-head{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:6px}.selection-mode-controls{width:auto}.calendar-head h2{grid-column:2;flex-basis:auto;font-size:16px}.calendar-navigation{gap:4px}.app-disclaimer{margin-top:24px;padding-inline:6px}.data-disclosure>summary{padding:13px 14px;grid-template-columns:minmax(0,1fr) clamp(94px,30vw,120px) 16px}.disclosure-content{padding:4px 10px 12px}}.range-filter{display:grid;gap:10px;margin:14px 0;padding:14px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background,var(--card-background-color)))}.range-filter-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.range-filter-heading>div:first-child{display:grid;gap:3px}.range-filter-heading small,.range-filter>small{color:var(--secondary-text-color);font-size:12px}.range-filter-presets{display:flex;flex-wrap:wrap;gap:6px}.range-filter button{font:inherit;color:var(--primary-text-color);border:1px solid var(--divider-color);border-radius:999px;background:var(--card-background-color);padding:6px 10px;cursor:pointer}@media(max-width:600px){.range-filter-heading{align-items:flex-start;flex-direction:column}.range-filter-presets{width:100%}.range-filter-presets button{flex:1}}.top .data-management-button{margin-left:auto;flex:0 0 36px}.top .top-info-button{margin-left:0;flex:0 0 36px}.data-management-dialog{width:min(680px,calc(100vw - 32px));max-width:none;max-height:min(90dvh,900px);margin:auto;padding:0;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:20px;color:var(--steuertage-text,var(--primary-text-color));box-shadow:var(--ha-card-box-shadow,0 16px 48px rgba(0,0,0,.28));overflow:auto}.data-management-dialog::backdrop{background:rgba(0,0,0,.48);backdrop-filter:blur(2px)}.data-management-content{padding:24px}.data-management-header{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin-bottom:18px}.data-management-header h2{margin:4px 0;font-size:22px}.data-management-header p{margin:4px 0;color:var(--secondary-text-color);line-height:1.45}.data-management-dialog .backup-card,.restore-review-card{display:grid;gap:12px;padding:18px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--card-background-color))}.data-management-dialog .backup-card p,.restore-review-card p{margin:0;line-height:1.55}.data-management-dialog .backup-actions{margin-top:4px}.backup-launch{display:flex;justify-content:flex-end;margin:20px 0}.data-management-dialog .restore-options{margin:8px 0}.data-management-dialog .restore-dialog-actions{margin-top:16px}@media(max-width:600px){.data-management-content{padding:18px}.data-management-header h2{font-size:19px}.data-management-dialog .backup-actions{display:grid}.data-management-dialog .backup-actions button{width:100%}.data-management-dialog .restore-dialog-actions{flex-direction:column-reverse}.data-management-dialog .restore-dialog-actions button{width:100%}}.type-symbol svg{display:block;width:17px;height:17px;fill:currentColor}@media(max-width:650px){.top{display:grid;grid-template-columns:36px 40px minmax(0,1fr);grid-template-rows:auto auto;align-items:center;gap:8px 10px;padding:12px}.top ha-menu-button{grid-column:1;grid-row:1}.top .app-mark{grid-column:2;grid-row:1;width:40px;height:40px;flex:0 0 40px}.top .brand{grid-column:3;grid-row:1;min-width:0;gap:3px}.top .brand h1{font-size:20px;line-height:1.15}.top .brand p{font-size:12px;line-height:1.35}.top .brand-meta{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:10px}.top .data-management-button{grid-column:2;grid-row:2;justify-self:end;margin:0;flex:0 0 36px}.top .top-info-button{grid-column:3;grid-row:2;justify-self:end;margin:0;flex:0 0 36px}}.config-card{box-shadow:none;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:14px;background:var(--secondary-background-color,var(--steuertage-card-background,var(--card-background-color)))}.config-card dl>div{box-shadow:none}.top-actions{display:flex;align-items:center;gap:8px;margin-left:auto;flex:0 0 auto}.top .data-management-button,.top .top-info-button{margin:0;flex:0 0 36px}.dialog-close-header>.dialog-close-button,.config-info-dialog [data-remove-computer]{box-sizing:border-box;flex:0 0 36px;min-width:36px;min-height:36px;aspect-ratio:1;border-radius:50%}@media(max-width:650px){.top .top-actions{grid-column:3;grid-row:2;justify-self:end;margin:0}.top .data-management-button,.top .top-info-button{margin:0;flex:0 0 36px}}@media(max-width:650px){:host{height:auto;min-height:100dvh;overflow-y:visible;overscroll-behavior:auto}.page{box-sizing:border-box;min-height:100dvh;padding-bottom:max(10px,env(safe-area-inset-bottom,0px))}.range-filter{display:none}.app-disclaimer{margin-bottom:0}}@media(max-width:650px){.top{grid-template-columns:36px minmax(0,1fr);grid-template-rows:auto auto auto auto;align-items:start}.top ha-menu-button{grid-column:1;grid-row:1;align-self:start}.top .app-mark{grid-column:1/-1;grid-row:2;justify-self:center;width:40px;height:40px;flex:0 0 40px;margin-top:4px}.top .brand{grid-column:1/-1;grid-row:3;min-width:0;gap:3px;text-align:center;justify-items:center}.top .brand h1{font-size:20px;line-height:1.15}.top .brand p{font-size:12px;line-height:1.35}.top .brand-meta{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 10px;font-size:10px}.top .top-actions{grid-column:1/-1;grid-row:4;justify-self:end;margin:10px 0 0}}.app-version-meta{display:none}@media(max-width:650px){.top{grid-template-columns:36px 34px minmax(0,1fr) 72px;grid-template-rows:32px auto;align-items:center;gap:6px;padding:8px 10px;margin-bottom:12px}.top ha-menu-button{grid-column:1;grid-row:1;align-self:center;justify-self:center;width:32px;height:32px;--mdc-icon-size:20px}.top .top-actions{grid-column:3/-1;grid-row:1;justify-self:end;margin:0;gap:4px}.top .app-mark{grid-column:1;grid-row:2;justify-self:start;width:34px;height:34px;flex:0 0 34px;margin:0}.top .brand{grid-column:2/-1;grid-row:2;align-self:center;min-width:0;gap:2px;text-align:left;justify-items:start}.top .brand h1{font-size:17px;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.top .brand p{display:-webkit-box;min-width:0;max-width:100%;overflow:hidden;font-size:11px;line-height:1.2;-webkit-line-clamp:2;-webkit-box-orient:vertical}.top .brand-meta{display:none}.top .info-icon-button{width:32px;height:32px;min-width:32px;min-height:32px;flex:0 0 32px;font-size:17px}.app-version-meta{display:grid;gap:2px;margin:8px 0 0;text-align:center;font-size:10px;line-height:1.4}.range-filter-count{display:none}}@media(max-width:650px){.top{display:grid;box-sizing:border-box;grid-template-columns:38px minmax(0,1fr);grid-template-rows:38px auto;align-items:center;column-gap:12px;row-gap:10px;padding:12px 14px;margin:0 0 14px;min-width:0}.top ha-menu-button{grid-column:1;grid-row:1;justify-self:start;align-self:center;width:36px;height:36px;--mdc-icon-size:22px}.top .top-actions{grid-column:2;grid-row:1;justify-self:end;align-self:center;display:flex;gap:8px;margin:0;min-width:0}.top .data-management-button,.top .top-info-button,.top .info-icon-button{box-sizing:border-box;width:36px;height:36px;min-width:36px;min-height:36px;flex:0 0 36px;margin:0}.top .app-mark{grid-column:1;grid-row:2;justify-self:start;align-self:center;width:38px;height:38px;flex:0 0 38px;margin:0}.top .brand{grid-column:2;grid-row:2;align-self:center;justify-self:stretch;display:grid;min-width:0;max-width:100%;gap:4px;text-align:left;justify-items:start}.top .brand h1{margin:0;font-size:18px;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.top .brand p{display:-webkit-box;min-width:0;max-width:100%;margin:0;overflow:hidden;font-size:11px;line-height:1.3;-webkit-line-clamp:2;-webkit-box-orient:vertical}.top .brand-meta{display:none}.range-filter{display:grid;gap:0;margin:10px 0;padding:0;border:0;background:transparent}.range-filter-count{display:block;padding:8px 12px;border:1px solid var(--steuertage-divider,var(--divider-color));border-radius:10px;background:var(--secondary-background-color,var(--steuertage-card-background,var(--card-background-color)));color:var(--primary-text-color);font-size:13px;font-weight:600;text-align:center}.range-filter-heading,.range-filter>small{display:none}.app-version-meta{margin:8px 0 0}}" + headerStyles + calendarStyles + buttonHoverStyles;
     }
-    this._updateView("<div class='page'><div class='top'><ha-menu-button></ha-menu-button><button type='button' class='app-mark' data-action='berta' aria-label='" + this._settingsText("Berta zeigen", "Show Berta") + "'><img src='/steuertage_brand/icon.png?v=" + encodeURIComponent(this._panel?.config?.version || "") + "' alt='' loading='lazy'><span data-berta-face aria-hidden='true'></span></button><div class='brand'><h1>Steuertage</h1><p>" + this._settingsText("Deine Arbeitstage für die Steuererklärung", "Your workdays for your tax return") + "</p><div class='brand-meta'><span>Version " + this._escape(this._panel?.config?.version || "–") + "</span><span class='developer-credit'><span aria-hidden='true'>•</span> Entwickelt von <a href='https://github.com/mongrelX15' target='_blank' rel='noopener noreferrer'>mongrelX15</a></span></div></div><div class='top-actions'>" + buildBadge + "<button type='button' class='top-action' data-action='config-info' aria-label='Funktionsweise anzeigen' title='Funktionsweise anzeigen'><ha-icon icon='mdi:information-outline' aria-hidden='true'></ha-icon></button></div></div><div class='tabs'><button data-tab='calendar' class='" + (tab === "calendar" ? "active" : "") + "'>" + calendarTitle + "</button><button data-tab='config' class='" + (tab === "config" ? "active" : "") + "'>" + this._settingsText("Konfiguration", "Configuration") + "</button><button data-tab='export' class='" + (tab === "export" ? "active" : "") + "'>" + this._settingsText("Daten &amp; Export", "Data &amp; Export") + "</button></div>" + this._frontendNoticeMarkup() + content + "<footer class='app-disclaimer'><span class='disclaimer-label'>HINWEIS!</span><p>" + this._escape("Steuertage unterstützt die automatische Erfassung relevanter Daten auf Grundlage der in Home Assistant vorhandenen Erkennung.") + "</p><p>" + this._escape("Für Richtigkeit und Vollständigkeit Ihrer Steuererklärung tragen Sie die volle Verantwortung.") + "</p><span class='disclaimer-caveat'>Alle Angaben ohne Gewähr.</span><div class='app-version-meta'><span>Version " + this._escape(this._panel?.config?.version || "–") + "</span><span class='developer-credit'><span aria-hidden='true'>•</span> Entwickelt von <a href='https://github.com/mongrelX15' target='_blank' rel='noopener noreferrer'>mongrelX15</a></span></div></footer></div>");
+    const logo = this._brandLogoMarkup();
+    const headerBerta = "<span class='berta-speech-slot'><span data-berta-speech></span></span>" +
+      "<span class='app-mark'>" + logo + "<button type='button' class='berta-trigger' data-action='berta' aria-label='" +
+      this._settingsText("Berta begrüßen", "Say hello to Berta") +
+      (this._appearance?.berta === "off" ? "' disabled aria-hidden='true" : "") +
+      "'><span data-berta-face aria-hidden='true'></span></button></span>";
+    this._updateView("<div class='page'><div class='top'><ha-menu-button></ha-menu-button><div class='title-group'><div class='brand'><h1>Steuertage</h1><p>" + this._settingsText("Deine Arbeitstage für die Steuererklärung", "Your workdays for your tax return") + "</p><div class='brand-meta'><span>Version " + this._escape(this._panel?.config?.version || "–") + "</span><span class='developer-credit'><span aria-hidden='true'>•</span> Entwickelt von <a href='https://github.com/mongrelX15' target='_blank' rel='noopener noreferrer'>mongrelX15</a></span></div></div><div class='top-actions'>" + buildBadge + "<button type='button' class='top-action' data-action='config-info' aria-label='Funktionsweise anzeigen' title='Funktionsweise anzeigen'><ha-icon icon='mdi:information-outline' aria-hidden='true'></ha-icon></button></div></div>" + headerBerta + "</div><div class='tabs'><button data-tab='calendar' class='" + (tab === "calendar" ? "active" : "") + "'>" + calendarTitle + "</button><button data-tab='config' class='" + (tab === "config" ? "active" : "") + "'>" + this._settingsText("Konfiguration", "Configuration") + "</button><button data-tab='export' class='" + (tab === "export" ? "active" : "") + "'>" + this._settingsText("Daten &amp; Export", "Data &amp; Export") + "</button></div>" + this._frontendNoticeMarkup() + content + "<footer class='app-disclaimer'><span class='disclaimer-label'>HINWEIS!</span><p>" + this._escape("Steuertage unterstützt die automatische Erfassung relevanter Daten auf Grundlage der in Home Assistant vorhandenen Erkennung.") + "</p><p>" + this._escape("Für Richtigkeit und Vollständigkeit Ihrer Steuererklärung tragen Sie die volle Verantwortung.") + "</p><span class='disclaimer-caveat'>Alle Angaben ohne Gewähr.</span><div class='app-version-meta'><span>Version " + this._escape(this._panel?.config?.version || "–") + "</span><span class='developer-credit'><span aria-hidden='true'>•</span> Entwickelt von <a href='https://github.com/mongrelX15' target='_blank' rel='noopener noreferrer'>mongrelX15</a></span></div></footer></div>");
     for (const { element, top } of scrollPositions) {
       if (element.scrollTop !== top) element.scrollTop = top;
     }
@@ -5174,15 +6506,18 @@ class SteuertagePanel extends HTMLElement {
     }
     this.shadowRoot.querySelector("[data-action='reload-frontend']")?.addEventListener("click",
       () => window.location.reload(), { signal: this._viewListeners.signal });
-    const berta = this._view.querySelector("[data-action='berta']");
-    berta.addEventListener("click", () => this._activateBerta(berta.querySelector("[data-berta-face]")),
-      { signal: this._viewListeners.signal });
+    this._syncBerta();
+    this._syncBertaPreview();
     const menu = this.shadowRoot.querySelector("ha-menu-button");
     if (menu) menu.hass = this._hass;
     this.shadowRoot.querySelectorAll("details[data-disclosure-id]").forEach((details) => details.addEventListener("toggle", () => {
       if (details.open) this._openDisclosures.add(details.dataset.disclosureId);
       else this._openDisclosures.delete(details.dataset.disclosureId);
     }, { signal: this._viewListeners.signal }));
+    this.shadowRoot.querySelector("[data-action='toggle-month-stats']")?.addEventListener("click", event => {
+      this._mobileMonthStatsExpanded = !this._mobileMonthStatsExpanded;
+      event.currentTarget.setAttribute("aria-expanded", String(this._mobileMonthStatsExpanded));
+    }, { signal: this._viewListeners.signal });
     this.shadowRoot.querySelectorAll("[data-range-preset]").forEach((button) => button.addEventListener("click", () => {
       this._setRangeWeekdays(button.dataset.rangePreset === "weekdays" ? [1, 2, 3, 4, 5] : [0, 1, 2, 3, 4, 5, 6]);
     }, { signal: this._viewListeners.signal }));
@@ -5196,6 +6531,10 @@ class SteuertagePanel extends HTMLElement {
     this.shadowRoot.querySelectorAll("[data-tab]").forEach((button) => button.addEventListener("click", () => {
       const previousTab = this._tab;
       this._tab = button.dataset.tab;
+      if (this._tab !== previousTab) this._bertaViewScope = Symbol();
+      if (previousTab === "export" && this._tab !== "export" && this._pendingExportPerson) {
+        this._setCalendarSelection(this._pendingExportPerson);
+      }
       if (this._tab === "export" && previousTab !== "export") {
         this._historicalSites = null;
         this._historicalStatus = "";
@@ -5203,8 +6542,12 @@ class SteuertagePanel extends HTMLElement {
       this._render();
       if (this._tab === "calendar") this._loadEvents();
       if (this._tab === "export") this._loadExportEvents();
+      if (this._tab !== previousTab) this._bertaNavigate(this._tab);
     }, { signal: this._viewListeners.signal }));
-    this._bindContrastSlider();
+    this._bindAppearanceSlider(".appearance-settings .appearance-options", "data-contrast", CONTRAST_LEVELS,
+      mode => this._setAppearance(mode));
+    this._bindAppearanceSlider(".berta-settings .appearance-options", "data-berta-personality", BERTA_PERSONALITIES,
+      mode => this._setBertaPersonality(mode));
     this.shadowRoot.querySelectorAll("[data-edit-person]").forEach((button) => {
       button.addEventListener("click", () => this._editPersonSettings(button.dataset.editPerson), { signal: this._viewListeners.signal });
     });
@@ -5269,6 +6612,7 @@ class SteuertagePanel extends HTMLElement {
           this._selectDate(date, this._multiSelectMode || event.metaKey || event.ctrlKey || clickedSelectedDay);
         }
         this._render();
+        if (this._selectedDates.size === 1) this._bertaNavigate("detail");
       }, { signal: this._viewListeners.signal });
     });
     this.shadowRoot.querySelector("[data-action='prev']")?.addEventListener("click", () => {
@@ -5276,6 +6620,7 @@ class SteuertagePanel extends HTMLElement {
       this._clearDateSelection();
       this._render();
       this._loadEvents();
+      this._bertaNavigate("period");
     }, { signal: this._viewListeners.signal });
     this.shadowRoot.querySelector("[data-action='multi-select']")?.addEventListener("click", () => {
       this._multiSelectMode = !this._multiSelectMode;
@@ -5304,20 +6649,31 @@ class SteuertagePanel extends HTMLElement {
       this._selectDate(this._isoDate(today));
       this._render();
       this._loadEvents();
+      this._bertaNavigate("detail");
     }, { signal: this._viewListeners.signal });
     this.shadowRoot.querySelector("[data-action='next']")?.addEventListener("click", () => {
       this._month = new Date(this._month.getFullYear(), this._month.getMonth() + 1, 1);
       this._clearDateSelection();
       this._render();
       this._loadEvents();
+      this._bertaNavigate("period");
     }, { signal: this._viewListeners.signal });
     this.shadowRoot.querySelectorAll("[data-calendar]").forEach(button => button.addEventListener("click", () => {
       const nextCalendar = button.dataset.calendar;
+      if (this._tab === "export") {
+        if (this._pendingExportPerson === nextCalendar ||
+            (!this._pendingExportPerson && nextCalendar === this._calendarEntityId)) return;
+        this._pendingExportPerson = nextCalendar === this._calendarEntityId ? null : nextCalendar;
+        if (!this._pendingExportPerson) this._refreshingExport = true;
+        this._render();
+        this._loadExportEvents({ keepEvents: !this._pendingExportPerson });
+        return;
+      }
       if (nextCalendar === this._calendarEntityId) return;
       this._setCalendarSelection(nextCalendar);
       this._render();
       if (this._tab === "calendar") this._loadEvents();
-      if (this._tab === "export") this._loadExportEvents();
+      this._bertaNavigate("person");
     }, { signal: this._viewListeners.signal }));
     this.shadowRoot.querySelectorAll("[data-period]").forEach((button) => button.addEventListener("click", () => {
       const today = new Date();
@@ -5341,6 +6697,7 @@ class SteuertagePanel extends HTMLElement {
       if (fromInput) fromInput.value = this._exportFrom;
       if (toInput) toInput.value = this._exportTo;
       this._loadExportEvents();
+      this._bertaNavigate("period");
     }, { signal: this._viewListeners.signal }));
     ["[data-export-from]", "[data-export-to]"].forEach((selector) => {
       this.shadowRoot.querySelector(selector)?.addEventListener("change", () => {
@@ -5350,6 +6707,7 @@ class SteuertagePanel extends HTMLElement {
         this._exportFrom = from; this._exportTo = to;
         this._exportYear = Number(from.slice(0, 4));
         this._exportKey = ""; this._exportEvents = null; this._loadExportEvents();
+        this._bertaNavigate("period");
       }, { signal: this._viewListeners.signal });
     });
     this.shadowRoot.querySelectorAll("[data-download]").forEach((button) => button.addEventListener("click", () => this._downloadExport(button.dataset.download), { signal: this._viewListeners.signal }));
@@ -5359,7 +6717,9 @@ class SteuertagePanel extends HTMLElement {
       if (this._isoDate(reviewMonth) !== this._isoDate(this._month)) this._clearDateSelection();
       this._month = reviewMonth;
       this._selectDate(date);
+      if (this._tab !== "calendar") this._bertaViewScope = Symbol();
       this._tab = "calendar"; this._render(); this._loadEvents();
+      this._bertaNavigate("detail");
     };
     this.shadowRoot.querySelectorAll("[data-review-date]").forEach((button) => button.addEventListener("click",
       () => openReviewDate(button.dataset.reviewDate), { signal: this._viewListeners.signal }));
@@ -5427,6 +6787,7 @@ class SteuertagePanel extends HTMLElement {
         return;
       }
       const appliedDays = [];
+      const feedback = this._bertaFeedbackForView();
       const editHistory = this._editHistoryForCurrentPerson();
       this._beginCalendarEdit("Speichere " + operation.days.length + (operation.days.length === 1 ? " Tag …" : " Tage …"));
       let message;
@@ -5446,6 +6807,7 @@ class SteuertagePanel extends HTMLElement {
         this._correctionFrom = fromValue;
         this._correctionTo = toValue;
         message = operation.days.length === 1 ? "Änderung gespeichert." : operation.days.length + " Tage wurden aktualisiert.";
+        feedback(operation.days.length > 1 ? "days" : targetType);
       } catch (error) {
         if (appliedDays.length) {
           editHistory.undo.push({ days: appliedDays });
@@ -5453,6 +6815,7 @@ class SteuertagePanel extends HTMLElement {
           editHistory.redo = [];
         }
         message = "Änderung konnte nicht vollständig gespeichert werden. Bereits gespeicherte Tage kannst du rückgängig machen.";
+        feedback("error", "error");
       } finally {
         if (appliedDays.length) {
           this._historicalSites = null;

@@ -1,5 +1,13 @@
 # Änderungsprotokoll
 
+## 1.1.2
+
+- Berta reagiert auf bestätigte Kalender-, Profil- und Exportaktionen. Unter „Personalisierung“ lässt sich am Desktop pro Home-Assistant-Konto Sachlich, Frech, Hämisch oder „Berta aus“ auswählen.
+- Die animierte Vorschau zeigt die gewählte Persönlichkeit. Berta hat neue Sprüche auf Deutsch und Englisch und mischt sie je Anlass ohne Zurücklegen. Mobil reagiert sie mit Mimik.
+- Der Infodialog führt zur Projektwebseite. Im Arbeitsprofil öffnet „Hilfe bei der Einrichtung“ den interaktiven Einrichtungsassistenten.
+- Live-Erkennungsdaten lösen weniger Aktualisierungen des Arbeitskalenders aus. Tagesereignisse behalten ihre ID bei Änderungen und Neustarts. Fortschritt und Verlauf bleiben beim Wechsel des Zeitausschnitts sichtbar.
+- Die mobile Monatsstatistik lässt sich aufklappen. Mehrfachauswahl, Rückgängig und Wiederholen sind kompakter angeordnet. Kopfzeile und Navigation passen sich dem Home-Assistant-Theme an.
+
 ## 1.1.1
 
 - Drei Kontraststufen passen die Oberfläche an helle, dunkle und transparente Home-Assistant-Themes an. Die Einstellung wird pro Benutzer gespeichert und lässt sich per Maus, Touch oder Tastatur ändern.
