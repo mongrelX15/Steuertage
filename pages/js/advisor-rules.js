@@ -13,17 +13,17 @@
   const yesNo = [['yes', 'Ja', 'Yes'], ['no', 'Nein', 'No']];
   const uncertain = [...yesNo, ['unknown', 'Weiß ich nicht', 'I’m not sure']];
   const questions = [
-    { id: 'mode', title: ['Welche Arbeitstage möchtest du mit Steuertage erfassen?', 'Which workdays do you want to track?'],
-      options: [['home', 'Nur Homeoffice-Tage', 'Home office only'], ['office', 'Nur Büro-Tage', 'Office only'], ['hybrid', 'Homeoffice- und Büro-Tage', 'Home office and office']] },
-    { id: 'sites', title: ['Arbeitest du an einem oder mehreren Bürostandorten?', 'Do you work at one or more office locations?'],
-      options: [['one', 'Ein Standort', 'One location'], ['many', 'Mehrere Standorte', 'Multiple locations']] },
-    { id: 'zones', title: ['Hast du deine Bürostandorte bereits als Zonen in Home Assistant eingerichtet?', 'Have you set up your office locations as Home Assistant zones?'],
+    { id: 'mode', title: ['Wo arbeitest du normalerweise?', 'Where do you usually work?'],
+      options: [['office', 'Ausschließlich an meiner Arbeitsstätte', 'Only at my workplace'], ['hybrid', 'An meiner Arbeitsstätte und im Homeoffice', 'At my workplace and from home'], ['home', 'Ausschließlich im Homeoffice', 'Only from home']] },
+    { id: 'sites', title: ['Arbeitest du an einer oder mehreren Arbeitsstätten?', 'Do you work at one workplace or several?'],
+      options: [['one', 'Eine Arbeitsstätte', 'One workplace'], ['many', 'Mehrere Arbeitsstätten', 'Multiple workplaces']] },
+    { id: 'zones', title: ['Hast du deine Arbeitsstätten bereits als Zonen in Home Assistant eingerichtet?', 'Have you set up your workplaces as Home Assistant zones?'],
       options: [...yesNo, ['unknown', 'Ich weiß nicht, was eine Zone ist', 'I don’t know what a zone is']],
-      help: ['Eine Zone ist ein Bereich auf der Karte. Lege sie unter Einstellungen → Bereiche, Labels & Zonen → Zonen an. Ohne Bürozone bleibt die manuelle Erfassung möglich.', 'A zone is an area on the map. Add one under Settings → Areas, labels & zones → Zones. You can still log office days manually without a zone.'] },
+      help: ['Eine Zone ist ein Bereich auf der Karte. Lege sie unter Einstellungen → Bereiche, Labels & Zonen → Zonen an. Auch ohne Zone für deine Arbeitsstätte kannst du Arbeitstage manuell erfassen. Ein optionaler Arbeitskalender schränkt die automatische Erfassung an der Arbeitsstätte auf laufende Termine ein.', 'A zone is an area on the map. Add one under Settings → Areas, labels & zones → Zones. You can still log workdays manually without a zone for your workplace. An optional work calendar limits automatic tracking at your workplace to periods with an active event.'] },
     { id: 'location', title: ['Wird dein Standort in Home Assistant auch erkannt, wenn du nicht zu Hause bist?', 'Does Home Assistant detect your location when you are away from home?'],
-      options: uncertain, help: ['Für die Büroautomatik muss dein Standort zuverlässig bei Home Assistant ankommen. Prüfe unterwegs den Zustand deiner Personenentität.', 'Office detection needs reliable location updates. Check your person entity while you are away.'] },
+      options: uncertain, help: ['Damit Steuertage die Anwesenheit an deiner Arbeitsstätte erkennt, braucht Home Assistant verlässliche Standortdaten. Prüfe unterwegs den Zustand deiner Personenentität.', 'Detecting time at your workplace requires reliable location updates. Check your person entity while you are away.'] },
     { id: 'duration', title: ['Welche Mindestarbeitsdauer soll für die automatische Erfassung gelten?', 'What minimum duration should count towards an automatic workday?'],
-      help: ['Kurze Aufenthalte oder Verbindungen sollen nicht bereits als Arbeitstag zählen. Steuertage summiert gültige Zeiten pro Kalendertag getrennt für Büro und Homeoffice. Jede Arbeitsart muss die Schwelle für sich erreichen.', 'The minimum filters out brief visits or connections. Steuertage adds up qualifying time per calendar day separately for office and home office. Each type must meet the threshold on its own.'] },
+      help: ['Kurze Aufenthalte oder Verbindungen sollen nicht bereits als Arbeitstag zählen. Steuertage summiert gültige Zeiten pro Kalendertag getrennt für Arbeitsstätte und Homeoffice. Erfüllen beide die jeweiligen Kriterien und erreichen beide die Mindestdauer, zählt der Tag als Mischtag.', 'The minimum filters out brief visits or connections. Steuertage adds up qualifying time per calendar day separately for the workplace and home office. The day counts as mixed if both meet their detection criteria and each reaches the minimum duration.'] },
     { id: 'devices', title: ['Wie viele Arbeitsgeräte verwendest du im Homeoffice?', 'How many devices do you use to work from home?'],
       options: [['one', 'Ein Arbeitsgerät', 'One device'], ['many', 'Mehrere Arbeitsgeräte', 'Multiple devices'], ['none', 'Kein Arbeitsgerät', 'No device']] },
     { id: 'visible', title: ['Sind deine Arbeitsgeräte bereits in Home Assistant erkennbar?', 'Can Home Assistant already see your work devices?'],
@@ -101,11 +101,11 @@
     const add = (id, de, en, hintDe, hintEn) => steps.push({ id, title: tr(de, en), hint: tr(hintDe, hintEn) });
     add('person', 'Home-Assistant-Person auswählen', 'Select a Home Assistant person',
       'Öffne Einstellungen → Geräte & Dienste → Steuertage und wähle die Person für dieses Arbeitsprofil.', 'Open Settings → Devices & services → Steuertage and select the person for this work profile.');
-    if (office(a)) add('zones', a.sites === 'many' ? 'Bürozonen auswählen' : 'Bürozone auswählen', a.sites === 'many' ? 'Select office zones' : 'Select an office zone',
-      (a.zones === 'yes' ? 'Wähle die vorhandenen Zonen aus.' : 'Lege die Bürostandorte zuerst als Zonen in Home Assistant an.') +
-      (a.location === 'yes' ? '' : ' Prüfe unterwegs, ob Home Assistant den Standort deiner Person aktualisiert.') + ' Ohne Zone kannst du Büro-Tage manuell eintragen.',
-      (a.zones === 'yes' ? 'Select the existing zones.' : 'First create the office locations as zones in Home Assistant.') +
-      (a.location === 'yes' ? '' : ' Check whether Home Assistant updates your person’s location when away.') + ' Without a zone, record office days manually.');
+    if (office(a)) add('zones', a.sites === 'many' ? 'Zonen für deine Arbeitsstätten auswählen' : 'Zone für deine Arbeitsstätte auswählen', a.sites === 'many' ? 'Select zones for your workplaces' : 'Select a zone for your workplace',
+      (a.zones === 'yes' ? 'Wähle die vorhandenen Zonen aus.' : 'Lege deine Arbeitsstätten zuerst als Zonen in Home Assistant an.') +
+      (a.location === 'yes' ? '' : ' Prüfe unterwegs, ob Home Assistant den Standort deiner Person aktualisiert.') + ' Ohne Zone kannst du Tage an der Arbeitsstätte manuell eintragen.',
+      (a.zones === 'yes' ? 'Select the existing zones.' : 'First create your workplaces as zones in Home Assistant.') +
+      (a.location === 'yes' ? '' : ' Check whether Home Assistant updates your person’s location when away.') + ' Without a zone, you can log days at your workplace manually.');
     add('duration', 'Mindestdauer einstellen', 'Set the minimum duration', durationLabel(a.duration, lang), durationLabel(a.duration, lang));
     add('days', 'Regelmäßige Arbeitstage auswählen', 'Select regular workdays',
       a.days.length ? a.days.map(d => weekdays[d][0]).join(', ') : 'Keine. Arbeitstage lassen sich weiterhin manuell eintragen.',

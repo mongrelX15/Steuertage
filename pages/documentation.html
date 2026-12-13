@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Steuertage für Home Assistant erfasst Büro- und Homeoffice-Tage.">
+  <meta name="description" content="Steuertage für Home Assistant erfasst Arbeitstage an der Arbeitsstätte und im Homeoffice.">
   <meta name="referrer" content="no-referrer">
   <title data-en="Documentation · Steuertage">Dokumentation · Steuertage</title>
   <link rel="icon" href="assets/logo.png">
@@ -52,7 +52,7 @@
 </section>
 <section id="workplaces">
 <h2  data-en="Workplaces and work calendar">Arbeitsstätten und Arbeitskalender</h2>
-<p  data-en="Create a Home Assistant zone for each workplace and select it in the profile. Version 1.1 supports multiple zones. An optional work calendar restricts office detection to active events in the selected calendar. The person must also be in a workplace zone.">Lege in Home Assistant eine Zone pro Arbeitsstätte an. Wähle sie im Profil aus. In Version 1.1 kannst du mehrere Zonen auswählen. Ein optionaler Arbeitskalender begrenzt die Büroerkennung auf laufende Termine des gewählten Kalenders. Die Person muss dabei in einer Arbeitszone sein.</p>
+<p  data-en="Create a Home Assistant zone for each workplace and select it in the profile. Version 1.1 supports multiple zones. If you select a work calendar, Steuertage only counts time at the workplace while an event in that calendar is active. The person must also be in a workplace zone.">Lege in Home Assistant eine Zone pro Arbeitsstätte an. Wähle sie im Profil aus. In Version 1.1 kannst du mehrere Zonen auswählen. Wenn du einen Arbeitskalender auswählst, zählt Steuertage die Anwesenheit an der Arbeitsstätte nur während laufender Termine in diesem Kalender. Die Person muss sich dabei in der Zone einer Arbeitsstätte befinden.</p>
 </section>
 <section id="homeoffice">
 <h2  data-en="Home office detection">Homeoffice-Erkennung</h2>
@@ -73,6 +73,8 @@
 <section id="calendar">
 <h2  data-en="Manual logging, calendar and statistics">Manuelle Erfassung, Kalender und Statistik</h2>
 <p  data-en="Select a day in the calendar and set its type. Use multi-select to edit several days. Returning to automatic detection restores the saved automatic classification. The monthly overview and annual reports show the recorded days.">Wähle einen Tag im Kalender und lege die Tagesart fest. Für mehrere Tage nutze die Mehrfachauswahl. Zurück zur Automatik übernimmt die automatisch gespeicherte Einstufung. Monatsübersicht und Jahresauswertung zeigen die erfassten Tage.</p>
+<h3 data-en="At the workplace in the morning. Working from home in the afternoon.">Vormittags an der Arbeitsstätte. Nachmittags im Homeoffice.</h3>
+<p data-en="Steuertage tracks time at the workplace and at home separately for each calendar day. If both meet their detection criteria and each reaches the minimum duration, Steuertage automatically marks the day as mixed.">Steuertage erfasst die Zeiten an der Arbeitsstätte und im Homeoffice pro Kalendertag getrennt. Sind die jeweiligen Erkennungskriterien erfüllt und erreichen beide Zeiten die Mindestdauer, kennzeichnet Steuertage den Tag automatisch als Mischtag.</p>
 </section>
 <section id="export">
 <h2  data-en="Export and backups">Export und Datensicherung</h2>
@@ -80,7 +82,7 @@
 </section>
 <section id="troubleshooting">
 <h2  data-en="When detection does not work">Wenn die Erkennung ausbleibt</h2>
-<p  data-en="In Home Assistant, first check the person’s location, then the workplace or home zone and the computer or work status. Check the minimum duration, allowed weekdays and active calendar events for office days. If a computer stays reachable after work, check sleep behaviour and tracker state, and use a reliable work status if needed.">Prüfe in Home Assistant zuerst den Standort der Person, danach die Arbeitszone beziehungsweise Home-Zone und den Rechner- oder Arbeitsstatus. Kontrolliere Mindestdauer, Wochentage und bei Bürotagen laufende Kalendertermine. Bleibt ein Rechner nach Feierabend erreichbar, teste Standby und Tracker-Zustand und verwende bei Bedarf einen zuverlässigen Arbeitsstatus.</p>
+<p  data-en="In Home Assistant, first check the person’s location, then the workplace or home zone and the computer or work status. Check the minimum duration, allowed weekdays and, if you use a work calendar, whether an event is active while you are at the workplace. If a computer stays reachable after work, check sleep behaviour and tracker state, and use a reliable work status if needed.">Prüfe in Home Assistant zuerst den Standort der Person, danach die Zone der Arbeitsstätte beziehungsweise die Home-Zone und den Rechner- oder Arbeitsstatus. Kontrolliere Mindestdauer, Wochentage und bei Verwendung eines Arbeitskalenders, ob während der Anwesenheit an der Arbeitsstätte ein Termin läuft. Bleibt ein Rechner nach Feierabend erreichbar, teste Standby und Tracker-Zustand und verwende bei Bedarf einen zuverlässigen Arbeitsstatus.</p>
 </section>
 <section id="privacy">
 <h2  data-en="Privacy">Datenschutz</h2>

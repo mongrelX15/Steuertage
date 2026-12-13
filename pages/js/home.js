@@ -25,7 +25,7 @@
     ['Manchmal blinzle ich nur, um dramatisch zu wirken.', 'Sometimes I blink just for dramatic effect.'],
     ['Ich glaube, ich habe gerade einen Gedanken verloren.', 'I think I just lost my train of thought.'],
     ['Nicht stören. Ich sehe beschäftigt aus.', 'Do not disturb. I look busy.'],
-    ['Bürotag erkannt. Ich war natürlich schon hier.', 'Office day spotted. Of course, I was already here.'],
+    ['Tag an der Arbeitsstätte erkannt. Ich war natürlich schon hier.', 'Workplace day spotted. Of course, I was already here.'],
     ['Wenn ich Augenbrauen hätte, würde ich sie jetzt hochziehen.', 'If I had eyebrows, I’d raise them now.'],
     ['Manchmal frage ich mich, wer hier eigentlich wen verwaltet.', 'Sometimes I wonder who’s managing whom.'],
     ['Kaffee zählt leider nicht als Arbeitszeit.', 'Sadly, coffee doesn’t count as work.'],

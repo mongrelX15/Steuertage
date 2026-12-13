@@ -26,8 +26,8 @@
     languageButton.setAttribute('aria-label', label('English', 'Deutsch'));
     document.querySelector('#mascot')?.setAttribute('aria-label', label('Berta begrüßen', 'Say hello to Berta'));
     document.querySelector('meta[name=description]').content = label(
-      'Steuertage für Home Assistant erfasst Büro- und Homeoffice-Tage.',
-      'Steuertage for Home Assistant tracks on-site and home office days.'
+      'Steuertage für Home Assistant erfasst Arbeitstage an der Arbeitsstätte und im Homeoffice.',
+      'Steuertage for Home Assistant tracks workdays at the workplace and at home.'
     );
     for (const link of document.querySelectorAll('a[href]')) {
       const href = link.getAttribute('href');

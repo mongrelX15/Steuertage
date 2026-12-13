@@ -8,7 +8,7 @@ const origin = "https://steuertage.test";
 const prefix = "/Steuertage/";
 const oldKey = "steuertage-advisor-v2";
 const preferences = { "steuertage-theme": "dark", "steuertage-language": "de", unrelated: "keep me" };
-const firstQuestion = /Welche Arbeitstage/;
+const firstQuestion = /Wo arbeitest du normalerweise/;
 
 for (const [name, options] of [["desktop", { viewport: { width: 1280, height: 900 } }], ["mobile", devices["iPhone 13"]]]) {
   test("advisor only keeps progress in the current page (" + name + ")", async () => {
@@ -53,8 +53,8 @@ for (const [name, options] of [["desktop", { viewport: { width: 1280, height: 90
 
       assert.match(await title(), firstQuestion);
       assert.deepEqual(await page.evaluate(() => ({ ...localStorage })), preferences);
-      await pick("Nur Büro-Tage", /Bürostandorten/);
-      await pick("Ein Standort", /als Zonen/);
+      await pick("Ausschließlich an meiner Arbeitsstätte", /Arbeitsstätten/);
+      await pick("Eine Arbeitsstätte", /als Zonen/);
       await pick("Ja", /nicht zu Hause/);
       await pick("Nein", /Mindestarbeitsdauer/);
       await pick("30 Minuten mehr");
@@ -85,10 +85,10 @@ for (const [name, options] of [["desktop", { viewport: { width: 1280, height: 90
       assert.deepEqual(await page.evaluate(() => caches.keys()), []);
       assert.deepEqual(await page.evaluate(() => window.storageCalls.filter(([method]) => method !== "getItem")), [["removeItem", oldKey]]);
       await pick("Neu starten", firstQuestion);
-      await pick("Nur Homeoffice-Tage", /Mindestarbeitsdauer/);
+      await pick("Ausschließlich im Homeoffice", /Mindestarbeitsdauer/);
       await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
       assert.match(await title(), firstQuestion);
-      await pick("Nur Homeoffice-Tage", /Mindestarbeitsdauer/);
+      await pick("Ausschließlich im Homeoffice", /Mindestarbeitsdauer/);
       await page.reload();
       assert.match(await title(), firstQuestion);
       assert.deepEqual(await page.evaluate(() => ({ ...localStorage })), preferences);
