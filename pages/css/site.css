@@ -141,6 +141,24 @@ summary { cursor: pointer; font-weight: 700; }
   .navlinks { order: 2; flex-basis: 100%; padding-bottom: .35rem; }
   .hero-grid { gap: 1.5rem; }
 }
+@media (max-width: 640px), (max-width: 850px) and (hover: none) and (pointer: coarse) {
+  .navlinks {
+    min-width: 0;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .navlinks::-webkit-scrollbar { display: none; }
+  .navlinks a {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    white-space: nowrap;
+  }
+  .navlinks a:focus-visible { outline-offset: -3px; }
+}
 @media (max-width: 640px) {
   .wrap { width: calc(100% - 2rem); }
   .top { position: relative; }

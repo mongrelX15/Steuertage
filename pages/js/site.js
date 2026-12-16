@@ -11,6 +11,17 @@
   const copy = [...document.querySelectorAll('[data-en]')].map(node => [node, node.textContent]);
   const ariaLabels = [...document.querySelectorAll('[data-en-label]')].map(node => [node, node.getAttribute('aria-label')]);
   const top = document.querySelector('.top');
+  const nav = top.querySelector('.navlinks');
+  const activeLink = nav.querySelector('[aria-current="page"]');
+
+  function revealActiveLink() {
+    if (!activeLink || nav.scrollWidth <= nav.clientWidth) return;
+    const visible = nav.getBoundingClientRect();
+    const active = activeLink.getBoundingClientRect();
+    if (active.right > visible.right) nav.scrollLeft += active.right - visible.right;
+    else if (active.left < visible.left) nav.scrollLeft += active.left - visible.left;
+  }
+
   new ResizeObserver(() => {
     document.documentElement.style.setProperty('--header-height', top.offsetHeight + 'px');
   }).observe(top);
@@ -35,6 +46,7 @@
       const [path, fragment] = href.split('#');
       link.setAttribute('href', path.split('?')[0] + '?lang=' + lang + (fragment ? '#' + fragment : ''));
     }
+    revealActiveLink();
     document.dispatchEvent(new Event('steuertage-language'));
   }
   lang = lang === 'en' ? 'en' : 'de';
