@@ -1146,7 +1146,10 @@ async function testEditor(browser, mobile) {
     await page.waitForFunction(() => window.fixture.panel._berta?.mobile);
     await page.evaluate(() => { Math.random = () => .5; });
     await page.setViewportSize({ width: 1120, height: 900 });
-    await page.waitForFunction(() => window.fixture.panel._berta?.visible);
+    await page.waitForFunction(() => {
+      const berta = window.fixture.panel._berta;
+      return berta?.visible && !berta.mobile && berta.pausedAt === null && berta.cycleTimer?.id != null;
+    });
     const before = await Promise.all([".top", ".tabs", ".app-mark", ".top-action"].map(selector =>
       page.locator(selector).boundingBox()));
     const restingLogo = await logo.locator("img").elementHandle();
