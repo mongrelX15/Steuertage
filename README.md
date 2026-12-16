@@ -51,6 +51,8 @@ Alle veröffentlichten Versionen und Installationsdateien findest du unter [GitH
 
 In **1.1.2** bekommt Berta mehrere Persönlichkeiten und mehr Sprüche. Unter „Personalisierung“ kannst du ihren Ton wählen oder Berta deaktivieren. Die [Steuertage-Webseite](https://mongrelx15.github.io/Steuertage/) bietet Anleitungen und einen [interaktiven Einrichtungsassistenten](https://mongrelx15.github.io/Steuertage/setup.html).
 
+In **1.2.0** kannst du unter **Daten & Export** einen Fehlerbericht vorbereiten. Auf Mobilgeräten wechselt ein Tipp zwischen Berta und dem Steuertage-Logo.
+
 Aktuelle und frühere Änderungen findest du in den [Release Notes](https://github.com/mongrelX15/Steuertage/releases).
 
 ## Einrichtung
@@ -216,7 +218,9 @@ Arbeitstage und Sicherungen werden lokal in Home Assistant gespeichert. Achte be
 
 ## Hilfe und Rückmeldungen
 
-Fehler, Fragen und Vorschläge kannst du über [GitHub Issues](https://github.com/mongrelX15/Steuertage/issues) melden. Bitte füge keine Zugangsdaten, privaten Adressen oder personenbezogenen Kalenderdaten bei.
+Unter **Daten & Export → Fehlerbericht erstellen** kannst du einen E-Mail-Entwurf an [steuertage@schulzex.de](mailto:steuertage@schulzex.de) mit den installierten Versionen öffnen oder die Supportadresse und die Vorlage kopieren. Als Home-Assistant-Administrator kannst du zusätzlich eine lokal erzeugte Diagnosedatei für alle Arbeitsprofile ansehen und herunterladen. Prüfe sie vor dem Versand und hänge sie bei Bedarf selbst an deine E-Mail an.
+
+Fragen und Vorschläge kannst du über [GitHub Issues](https://github.com/mongrelX15/Steuertage/issues) melden. Bitte füge keine Zugangsdaten, privaten Adressen oder personenbezogenen Kalenderdaten bei.
 
 ## Projekt unterstützen
 

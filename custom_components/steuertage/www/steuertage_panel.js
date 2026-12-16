@@ -2,6 +2,8 @@ const panelAsset = new URL(import.meta.url);
 const FRONTEND_VERSION = panelAsset.searchParams.get("version");
 const PANEL_COMPONENT = panelAsset.pathname.match(/\/steuertage_frontend\/([a-f0-9]{16})\//)?.[1];
 
+const SUPPORT_EMAIL = "steuertage@schulzex.de";
+
 const CONTRAST_LEVELS = ["standard", "enhanced", "high"];
 
 function mixColor(from, to, amount) {
@@ -763,7 +765,11 @@ class HeaderBerta extends BertaFace {
     }
     button.addEventListener("click", () => {
       if (this.motion.matches) this.reset();
-      else this.wake(true);
+      else if (this.mobile && this.target !== "clock") {
+        this.mobileLogoHeld = true;
+        this.reaction = this.pendingReaction = null;
+        this.returnToLogo();
+      } else this.wake(true);
     }, options);
     this.observer = new IntersectionObserver(([entry]) => {
       if (this.listeners.signal.aborted) return;
@@ -833,6 +839,7 @@ class HeaderBerta extends BertaFace {
     for (const name of BERTA_TIMERS) this.clearTimer(name);
     this.resetFace();
     this.started = false;
+    this.mobileLogoHeld = false;
     this.reaction = this.pendingReaction = null;
     this.lastPointerMove = -Infinity;
     if (this.speech) this.speech.textContent = "";
@@ -850,6 +857,7 @@ class HeaderBerta extends BertaFace {
 
   wake(clicked = false) {
     if (!this.visible || document.hidden || this.motion.matches || this.reaction) return;
+    this.mobileLogoHeld = false;
     if (this.target === "clock") {
       this.scheduleTimer("cycleTimer", () => this.returnToLogo(), bertaMix(150000, 240000, Math.random()));
       this.scheduleSpeech(12000, 24000);
@@ -914,7 +922,7 @@ class HeaderBerta extends BertaFace {
   }
 
   respond(key, kind, valid) {
-    if (this.motion.matches || !Object.hasOwn(BERTA_REACTIONS, key)) return;
+    if (this.motion.matches || this.mobileLogoHeld || !Object.hasOwn(BERTA_REACTIONS, key)) return;
     const now = performance.now();
     const priority = BERTA_PRIORITY[kind];
     const visible = this.visible && !document.hidden && this.pausedAt === null;
@@ -4089,6 +4097,181 @@ class SteuertagePanel extends HTMLElement {
       backupContent + "</div></dialog>";
   }
 
+  _bugReportCard() {
+    const t = (de, en) => this._settingsText(de, en);
+    return "<section class='info-card bug-report-card'><h3>" + t("Fehlerbericht", "Error report") +
+      "</h3><p>" + t(
+        "Du hast ein Problem mit Steuertage festgestellt? Erstelle einen datenschutzfreundlichen Fehlerbericht, um den Entwickler bei der Fehlersuche zu unterstützen.",
+        "Found a problem with Steuertage? Create a privacy-conscious error report to help the developer investigate.",
+      ) + "</p><button type='button' class='export-button' data-open-bug-report>" +
+      t("Fehlerbericht erstellen", "Create error report") + "</button></section>";
+  }
+
+  _bugReportEmail() {
+    const t = (de, en) => this._settingsText(de, en);
+    const unknown = t("unbekannt", "unknown");
+    const version = this._panel?.config?.version || FRONTEND_VERSION || unknown;
+    const haVersion = this._hass?.config?.version || unknown;
+    const subject = t("Steuertage – Fehlerbericht – Version ", "Steuertage – Error report – Version ") + version;
+    const body = [
+      t("Hallo,", "Hello,"),
+      "",
+      t("ich habe ein Problem bei der Verwendung von Steuertage festgestellt.",
+        "I ran into a problem while using Steuertage."),
+      "",
+      t("Systeminformationen:", "System information:"),
+      t("- Steuertage-Version: ", "- Steuertage version: ") + version,
+      t("- Home-Assistant-Version: ", "- Home Assistant version: ") + haVersion,
+      "",
+      t("Fehlerbeschreibung:", "Problem description:"),
+      t("[Bitte beschreibe das aufgetretene Problem.]", "[Please describe the problem.]"),
+      "",
+      t("Erwartetes Verhalten:", "Expected behavior:"),
+      t("[Was hätte stattdessen passieren sollen?]", "[What should have happened instead?]"),
+      "",
+      t("Schritte zur Reproduktion:", "Steps to reproduce:"),
+      t("[Wie lässt sich das Problem nachvollziehen?]", "[How can the problem be reproduced?]"),
+      "",
+      t("Häufigkeit des Problems:", "Frequency:"),
+      t("[Einmalig, gelegentlich oder dauerhaft?]", "[Once, occasionally, or every time?]"),
+      "",
+      t("Weitere Informationen:", "Additional information:"),
+      t("[Optionale Ergänzungen]", "[Optional details]"),
+      "",
+      t("Diagnosedatei:", "Diagnostic file:"),
+      t("[Bitte die zuvor geprüfte Diagnosedatei bei Bedarf als Anhang hinzufügen.]",
+        "[If helpful, attach the diagnostic file after reviewing it.]"),
+      "",
+      t("Vielen Dank!", "Thank you!"),
+    ].join("\n");
+    return { subject, body, template: t("Betreff: ", "Subject: ") + subject + "\n\n" + body };
+  }
+
+  _bugReportMarkup() {
+    const t = (de, en) => this._settingsText(de, en);
+    const title = t("Fehlerbericht erstellen", "Create error report");
+    const close = t("Schließen", "Close");
+    const button = (action, label) =>
+      "<button type='button' class='export-button' data-bug-report='" + action + "'>" + label + "</button>";
+    const diagnosis = this._hass.user?.is_admin
+      ? "<div class='backup-actions'>" +
+          button("preview", t("Diagnosedatei ansehen", "View diagnostic file")) +
+          button("download", t("Diagnosedatei herunterladen", "Download diagnostic file")) +
+        "</div><pre tabindex='0' aria-label='" + t("Vorschau der Diagnosedatei", "Diagnostic file preview") +
+          "' data-diagnostic-preview hidden></pre>"
+      : "<p>" + t("Die Diagnosedatei für alle Arbeitsprofile kann ein Home-Assistant-Administrator erstellen.",
+        "A Home Assistant administrator can create the diagnostic file for all work profiles.") + "</p>";
+
+    const { subject, body, template } = this._bugReportEmail();
+    const mailto = "mailto:" + SUPPORT_EMAIL + "?subject=" + encodeURIComponent(subject) +
+      "&body=" + encodeURIComponent(body.replaceAll("\n", "\r\n"));
+
+    return "<dialog class='data-management-dialog' data-bug-report-dialog aria-labelledby='bug-report-title'>" +
+      "<div class='data-management-content bug-report-content'>" +
+        "<header class='data-management-header dialog-close-header'><div>" +
+          "<h2 id='bug-report-title' tabindex='-1' autofocus>" + title + "</h2></div>" +
+          "<button type='button' class='dialog-close-button' aria-label='" + close + "'>×</button></header>" +
+        "<section class='backup-card'><h3>" + t("E-Mail an den Support", "Email support") + "</h3>" +
+          "<p><strong><a data-bug-report-mailto href=\"" + this._escape(mailto) + "\">" + SUPPORT_EMAIL + "</a></strong></p>" +
+          "<p>" + t("Öffne den E-Mail-Entwurf über die Adresse oder kopiere die Vorlage. Ergänze deine Fehlerbeschreibung vor dem Versand in deinem E-Mail-Programm.",
+            "Open the email draft using the address or copy the template. Add your problem description in your email app before sending.") + "</p>" +
+          "<textarea rows='8' readonly aria-label='" + t("E-Mail-Vorlage", "Email template") +
+          "' data-bug-report-email>" + this._escape(template) + "</textarea>" +
+          "<div class='backup-actions'>" + button("address", t("E-Mail-Adresse kopieren", "Copy email address")) +
+          button("email", t("E-Mail-Text kopieren", "Copy email text")) + "</div></section>" +
+        "<section class='backup-card'><h3>" + t("Diagnosedatei", "Diagnostic file") + "</h3>" +
+          "<p><strong>" + t("Deine Daten bleiben unter deiner Kontrolle.", "Your data stays under your control.") + "</strong></p>" +
+          "<p>" + t(
+            "Die Diagnosedatei wird lokal in deiner Home-Assistant-Installation erstellt. Steuertage versucht, personenbezogene und sensible Informationen aus dem Export auszuschließen.",
+            "The diagnostic file is created locally in your Home Assistant installation. Steuertage aims to exclude personal and sensitive information from the export.",
+          ) + "</p><p>" + t(
+            "Bitte prüfe die Datei vor dem Versand sorgfältig auf Informationen, die du nicht weitergeben möchtest. Du kannst die heruntergeladene Datei bei Bedarf bearbeiten oder deinen Fehlerbericht vollständig ohne Diagnosedatei versenden.",
+            "Before sending, review the file carefully for information you would prefer to keep private. You can edit the downloaded file or send your error report without it.",
+          ) + "</p><p>" + t(
+            "Es werden keine Informationen automatisch an den Entwickler oder an externe Dienste übertragen.",
+            "No information is automatically sent to the developer or to external services.",
+          ) + "</p>" + diagnosis + "</section>" +
+        "<p role='status' data-bug-report-status></p>" +
+        "<div class='restore-dialog-actions'>" + button("close", close) + "</div>" +
+      "</div></dialog>";
+  }
+
+  _bindBugReportActions(dialog) {
+    const t = (de, en) => this._settingsText(de, en);
+    const status = dialog.querySelector("[data-bug-report-status]");
+    const preview = dialog.querySelector("[data-diagnostic-preview]");
+    const email = dialog.querySelector("[data-bug-report-email]");
+    const buttons = ["preview", "download"].map(action => dialog.querySelector("[data-bug-report='" + action + "']"));
+    let session = {};
+
+    this._resetBugReport = () => {
+      session = {};
+      status.textContent = "";
+      if (preview) {
+        preview.hidden = true;
+        preview.textContent = "";
+        buttons.forEach(button => { button.disabled = false; });
+      }
+    };
+    dialog.onclose = () => {
+      if (!dialog.open) this._resetBugReport();
+    };
+    dialog.querySelector("[data-bug-report='close']").addEventListener("click", () => dialog.close());
+
+    const copy = async (value) => {
+      const current = session;
+      try {
+        await navigator.clipboard.writeText(value);
+        if (current !== session || !dialog.open) return;
+        status.textContent = t("In die Zwischenablage kopiert.", "Copied to the clipboard.");
+      } catch {
+        if (current !== session || !dialog.open) return;
+        if (value === email.value) email.select();
+        status.textContent = t("Die Zwischenablage ist nicht verfügbar. Kopiere den Inhalt bitte manuell.",
+          "The clipboard is unavailable. Please copy the content manually.");
+      }
+    };
+    dialog.querySelector("[data-bug-report='address']").addEventListener("click", () => copy(SUPPORT_EMAIL));
+    dialog.querySelector("[data-bug-report='email']").addEventListener("click", () => copy(email.value));
+
+    const showDiagnostic = async (download) => {
+      const current = session;
+      try {
+        if (!current.json) {
+          buttons.forEach(button => { button.disabled = true; });
+          status.textContent = t("Diagnosedatei wird erstellt …", "Creating diagnostic file …");
+          const { filename, report } = await this._hass.connection.sendMessagePromise({ type: "steuertage/diagnostics" });
+          if (current !== session || !dialog.open || !preview.isConnected) return;
+          current.json = JSON.stringify(report, null, 2) + "\n";
+          current.filename = filename;
+        }
+        if (download) {
+          const url = URL.createObjectURL(new Blob([current.json], { type: "application/json" }));
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = current.filename;
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 60000);
+          status.textContent = t("Download gestartet.", "Download started.");
+        } else {
+          preview.textContent = current.json;
+          preview.hidden = false;
+          preview.focus();
+          status.textContent = t("Vorschau geöffnet.", "Preview opened.");
+        }
+      } catch {
+        if (current === session && dialog.open) {
+          status.textContent = t("Die Diagnosedatei konnte nicht bereitgestellt werden. Bitte versuche es erneut.",
+            "The diagnostic file could not be prepared. Please try again.");
+        }
+      } finally {
+        if (current === session) buttons.forEach(button => { button.disabled = false; });
+      }
+    };
+    buttons[0]?.addEventListener("click", () => showDiagnostic(false));
+    buttons[1]?.addEventListener("click", () => showDiagnostic(true));
+  }
+
   _exportRows() {
     const byDate = new Map();
     (this._exportEvents || []).forEach((event) => {
@@ -4142,7 +4325,7 @@ class SteuertagePanel extends HTMLElement {
     const overview = "<ha-card class='export-view'>" + header + personTabs;
     if (!this._calendarEntity()) {
       return overview + "<p>" + t("Wähle eine Person aus, um ihre Auswertung anzuzeigen.",
-        "Select a person to view their report.") + "</p>" + backups + "</ha-card>";
+        "Select a person to view their report.") + "</p>" + backups + this._bugReportCard() + "</ha-card>";
     }
     const rows = this._exportEvents === null ? null : this._exportRows();
     const homeofficeEnabled = this._homeOfficeEnabled();
@@ -4231,7 +4414,7 @@ class SteuertagePanel extends HTMLElement {
         return "<li><span><strong>" + title + "</strong><small>" + this._escape(timeLabel) +
           " · " + this._escape(changedBy) + details + "</small></span></li>";
       }).join("") + "</ol>" : "<p>Für diesen Zeitraum sind keine manuellen Änderungen gespeichert.</p>") + "</div></details>" +
-      backups + "</ha-card>";
+      backups + this._bugReportCard() + "</ha-card>";
   }
 
   async _loadExportEvents({ keepEvents = false } = {}) {
@@ -5557,6 +5740,25 @@ class SteuertagePanel extends HTMLElement {
         background-color: var(--steuertage-dialog-base, light-dark(#fff, #1d2027));
         background-image: linear-gradient(var(--steuertage-card-background), var(--steuertage-card-background));
       }
+      .bug-report-card { margin-top: 16px; }
+      .bug-report-content .backup-card + .backup-card { margin-top: 14px; }
+      .bug-report-content .backup-card { min-width: 0; }
+      .bug-report-content h3 { margin: 0; }
+      .bug-report-content textarea, .bug-report-content pre {
+        box-sizing: border-box;
+        width: 100%;
+        min-width: 0;
+        margin: 0;
+        padding: 10px 12px;
+        border: 1px solid var(--steuertage-divider, var(--divider-color));
+        border-radius: 8px;
+        background: var(--steuertage-card-background, var(--card-background-color));
+        color: var(--steuertage-text, var(--primary-text-color));
+        font: inherit;
+      }
+      .bug-report-content textarea { resize: vertical; }
+      .bug-report-content pre { max-height: 45dvh; overflow: auto; font-family: monospace; }
+      .bug-report-content [role="status"]:empty { margin: 0; }
       .data-management-dialog [data-automatic-backup] + small { align-self: center; color: var(--secondary-text-color); }
       .config-info-support { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--steuertage-divider, var(--divider-color)); }
       .config-info-support h4 { margin: 0 0 4px; font-size: 14px; }
@@ -6554,6 +6756,10 @@ class SteuertagePanel extends HTMLElement {
     this._renderDialog("[data-action='config-info']", this._configInfoMarkup());
     this._renderDialog("[data-open-data-management]", this._dataManagementMarkup(calendars),
       (dialog) => this._bindBackupActions(dialog), () => this._loadAutomaticBackups());
+    if (this._tab === "export") {
+      this._renderDialog("[data-open-bug-report]", this._bugReportMarkup(),
+        (dialog) => this._bindBugReportActions(dialog), () => this._resetBugReport());
+    }
     this._syncEnhancedInk();
     this._cancelCalendarDrag?.();
     let dragMoved = false;

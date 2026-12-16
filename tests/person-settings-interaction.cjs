@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
+const { testDiagnosticsDialog } = require("./diagnostics-dialog.cjs");
 const lightSnapshots = require("./light-contrast-baseline.json");
 const { chromium, webkit } = require("playwright");
 
@@ -1014,19 +1015,52 @@ async function testEditor(browser, mobile) {
           assert.ok(await panel.evaluate(node => node._berta.angle > 0));
         }
         await page.clock.runFor(2350);
+        if (darkMode) {
+          await panel.evaluate(node => node._berta.respond("office", "success", () => true));
+          assert.equal(await panel.evaluate(node => node._berta.reaction?.key), "office");
+        }
         await bertaButton.tap();
+        assert.equal(await panel.evaluate(node => node._berta.target), "clock");
+        assert.equal(await face.count(), 1, "The return morph uses the existing overlay");
+        await panel.evaluate(node => node._berta.respond("error", "error", () => true));
+        await page.clock.runFor(2300);
+        assert.equal(await face.count(), 0, "A reaction must not interrupt the return to the logo");
+        assert.equal(await panel.evaluate(node => node._berta.reaction), null);
+        assert.deepEqual(await layout(), before);
+        if (darkMode) {
+          const targets = await bertaButton.evaluate(button => {
+            const berta = button.getRootNode().host._berta;
+            const targets = [];
+            for (let tap = 0; tap < 4; tap++) {
+              button.click();
+              targets.push(berta.target === "clock");
+            }
+            return targets;
+          });
+          assert.deepEqual(targets, [false, true, false, true]);
+          await bertaButton.tap();
+          assert.notEqual(await panel.evaluate(node => node._berta.target), "clock");
+        } else {
+          await page.clock.runFor(5000);
+          assert.equal(await face.count(), 0);
+          await page.clock.runFor(1000);
+          assert.equal(await face.count(), 1, "The normal automatic cycle resumes after holding the logo");
+        }
         assert.equal(await face.count(), 1);
         assert.equal(await bertaButton.evaluate(node => getComputedStyle(node).outlineStyle), "none");
         await expectSilent();
         assert.deepEqual(await layout(), before);
       }
 
+      // Finish the return from the logo and let the initial expression settle.
+      await page.clock.runFor(2800);
       // Touch devices keep their autonomous gaze but ignore pointer tracking.
-      await page.clock.runFor(2300);
       await panel.dispatchEvent("pointermove", { pointerType: "mouse", clientX: 10, clientY: 400 });
       assert.equal(await panel.evaluate(node => node._berta.targetX), 0);
       await page.evaluate(() => { Math.random = () => .8; });
-      await page.clock.runFor(5300);
+      const untilIdle = await panel.evaluate(node => node._berta.blinkTimer.deadline - performance.now());
+      assert.ok(untilIdle > 0);
+      await page.clock.runFor(Math.ceil(untilIdle) + 200);
       assert.ok(await panel.evaluate(node => Math.abs(node._berta.gazeX) > .05));
       await page.evaluate(() => { Math.random = () => .5; });
       await page.clock.runFor(1800);
@@ -1611,6 +1645,7 @@ function testBertaRotation() {
       for (const mobile of [false, true]) {
         await testEditor(browser, mobile);
         await testBertaActions(browser, mobile);
+        await testDiagnosticsDialog(browser, mobile);
         console.log(engine.name(), mobile ? "touch" : "mouse", "person settings passed");
       }
     } finally {

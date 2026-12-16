@@ -5,6 +5,7 @@ from typing import Final
 
 DOMAIN: Final = "steuertage"
 PANEL_VERSION: Final = json.loads((Path(__file__).parent / "manifest.json").read_text())["version"]
+DETECTION_INTERVAL_SECONDS: Final = 60
 CONF_PERSON: Final = "person_entity"
 CONF_WORK_SIGNAL: Final = "work_signal"  # Legacy Beta 7 binary sensor.
 CONF_HOME_ZONE: Final = "home_zone"

@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 1.2.0
+
+- Unter „Daten & Export“ lassen sich Fehlerberichte vorbereiten. Der Dialog öffnet einen E-Mail-Entwurf an `steuertage@schulzex.de` und bietet Kopierfunktionen für Empfänger und Vorlage.
+- Administratoren können einen lokal erzeugten Diagnosebericht ansehen und als JSON herunterladen. Er enthält ausgewählte Erkennungsdaten und neutrale Entitätsreferenzen. Die Weitergabe erfolgt manuell.
+- Auf Mobilgeräten wechselt ein Tippen auf Berta zwischen Gesicht und Steuertage-Logo. Die automatische Animation läuft nach einer kurzen Pause weiter.
+
 ## 1.1.2
 
 - Berta reagiert auf bestätigte Kalender-, Profil- und Exportaktionen. Unter „Personalisierung“ lässt sich am Desktop pro Home-Assistant-Konto Sachlich, Frech, Hämisch oder „Berta aus“ auswählen.

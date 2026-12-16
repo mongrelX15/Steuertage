@@ -10,7 +10,7 @@ import voluptuous as vol
 from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, __version__ as HA_VERSION
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.exceptions import ServiceValidationError
@@ -31,10 +31,12 @@ from .const import (
     CONF_OFFICE_ZONE,
     CONF_PERSON,
     CONF_WORK_SIGNAL,
+    DETECTION_INTERVAL_SECONDS,
     DOMAIN,
     PANEL_VERSION,
 )
 from .coordinator import DAY_TYPES, WorklogCoordinator
+from .diagnostics import build_diagnostics
 from .holiday_dates import calendar_holidays, supported_countries
 from .logic import normalize_office_zones
 
@@ -100,6 +102,26 @@ async def _async_setup_panel(hass: HomeAssistant) -> None:
             connection.send_result(msg["id"], values)
 
         websocket_api.async_register_command(hass, appearance)
+
+    if not panel_data.get("diagnostics_registered"):
+        @websocket_api.require_admin
+        @websocket_api.websocket_command({vol.Required("type"): "steuertage/diagnostics"})
+        @websocket_api.async_response
+        async def diagnostics(
+            hass: HomeAssistant,
+            connection: websocket_api.ActiveConnection,
+            msg: dict[str, Any],
+        ) -> None:
+            """Return a local diagnostic snapshot to an administrator."""
+            report = build_diagnostics(hass.data.get(DOMAIN, {}).values(), HA_VERSION)
+            version = report["system"]["steuertage_version"] or "unknown"
+            connection.send_result(msg["id"], {
+                "filename": f"steuertage-diagnose_{version}_{dt_util.now().date()}.json",
+                "report": report,
+            })
+
+        websocket_api.async_register_command(hass, diagnostics)
+        panel_data["diagnostics_registered"] = True
 
     if not panel_data.get("backup_commands_registered"):
         backups = panel_data["automatic_backups"] = AutomaticBackups(hass)
@@ -516,7 +538,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         tracked.append(coordinator.work_calendar_entity)
     remove_state_listener = async_track_state_change_event(hass, tracked, changed)
     remove_timer = async_track_time_interval(
-        hass, refresh_interval, timedelta(minutes=1)
+        hass, refresh_interval, timedelta(seconds=DETECTION_INTERVAL_SECONDS)
     )
     remove_midnight = async_track_time_change(hass, refresh_interval, hour=0, minute=0, second=0)
     entry.async_on_unload(remove_state_listener)
