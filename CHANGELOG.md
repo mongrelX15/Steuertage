@@ -1,5 +1,10 @@
 # Änderungsprotokoll
 
+## 1.2.1
+
+- Die laufende Erkennung hat einheitliche Innenabstände. Die Fortschrittskarte zeigt am Desktop die verbleibende Zeit und bei schmaler Ansicht einen kurzen Wartehinweis.
+- Die Tagesdetailansicht zeigt den laufenden Status einmal neben dem Datum. In der Kalenderlegende steht „Erkennung läuft“ am Ende.
+
 ## 1.2.0
 
 - Unter „Daten & Export“ lassen sich Fehlerberichte vorbereiten. Der Dialog öffnet einen E-Mail-Entwurf an `steuertage@schulzex.de` und bietet Kopierfunktionen für Empfänger und Vorlage.

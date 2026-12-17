@@ -1610,6 +1610,175 @@ async function testBertaActions(browser, mobile) {
   }
 }
 
+async function testCalendarProgress(browser, mobile) {
+  const page = await browser.newPage({ viewport: { width: mobile ? 320 : 1120, height: 900 }, hasTouch: mobile });
+  try {
+    await page.route("https://steuertage.test/**", route => route.fulfill(route.request().isNavigationRequest()
+      ? { contentType: "text/html", body: "<meta name='viewport' content='width=device-width, initial-scale=1'>" }
+      : { contentType: "text/javascript", body: js }));
+    await page.goto("https://steuertage.test/");
+    await page.evaluate(async () => {
+      await import("/steuertage_panel.js");
+      const panel = document.createElement("steuertage-panel");
+      document.body.append(panel);
+      panel._loadEvents = () => {};
+      panel._month = new Date(2026, 11, 1);
+      panel._selectDate("2026-12-17");
+      window.showProgress = ({ language, darkMode, state, selected = "2026-12-17", seconds = 900, threshold = 3600 }) => {
+        const running = { valid: true, active: true, seconds, remaining: threshold - seconds };
+        const progress = { date: "2026-12-17", threshold, home: running };
+        const sites = [
+          { id: "1", number: 1, name: "Test A", active: true },
+          { id: "2", number: 2, name: "Test B", active: true },
+        ];
+        if (state === "office" || state === "both") {
+          if (state === "office") delete progress.home;
+          progress.office = { ...running, present: true, visited: 2,
+            sites: { "1": { visited: true, seconds: 600 }, "2": { visited: true, seconds: 300 } } };
+        }
+        if (state === "complete") progress.home = { ...running, seconds: 3600, remaining: 0 };
+        if (state === "unavailable") progress.home = { ...running, valid: false };
+        if (state === "unreachable") progress.home = { ...running, active: false };
+        if (state === "manual") progress.manual = true;
+        if (state === "missing") delete progress.home;
+        const id = "calendar.profile";
+        const languageChanged = panel._hass?.locale.language !== language;
+        panel.hass = {
+          locale: { language }, themes: { darkMode }, config: { time_zone: "UTC" }, user: { is_admin: false },
+          states: { [id]: { entity_id: id, state: "on", attributes: {
+            worklog_person_entity: "person.test", worklog_entry_id: "test",
+            worklog_regular_workdays: ["0", "1", "2", "3", "4"],
+            worklog_holiday_country: "DE", worklog_office_sites: sites, worklog_detection_progress: progress,
+          } } },
+        };
+        if (languageChanged || panel._selected !== selected) {
+          if (selected) panel._selectDate(selected, false);
+          else panel._clearDateSelection();
+          panel._render();
+        }
+      };
+    });
+    const details = page.locator(".selection-card");
+    const calendar = page.locator(".calendar-progress");
+    const header = details.locator(".selection-card-header");
+    const badge = header.locator(".work-progress-running");
+    const display = (state, language = "de", selected, options) => page.evaluate(
+      setup => window.showProgress(setup), { state, language, darkMode: mobile, selected, ...options });
+    for (const [state, language, title, label] of [
+      ["home", "de", "Homeoffice", "Erkennung läuft"],
+      ["office", "en", "Workplace", "Detection in progress"],
+    ]) {
+      await display(state, language, null);
+      const markers = await page.locator(".calendar-legend").evaluate(legend =>
+        Array.from(legend.querySelector(".legend-markers").children, item => item.textContent));
+      assert.deepEqual(markers, language === "de"
+        ? ["15Kein regulärer Arbeitstag", "MMischtag", "FFeiertag", "✦Manuell geändert", label]
+        : ["15Non-regular workday", "MMixed day", "FPublic holiday", "✦Manually edited", label]);
+      await display(state, language);
+      const heading = calendar.locator(".work-progress-heading");
+      assert.match(await heading.locator("strong").textContent(), new RegExp("^" + title));
+      const inline = heading.locator(".work-progress-running");
+      assert.equal(await inline.textContent(), label);
+      assert.equal(await inline.evaluate(node => getComputedStyle(node).whiteSpace), "nowrap");
+      const bounds = await inline.boundingBox();
+      const card = await calendar.boundingBox();
+      assert.ok(bounds.x >= card.x && bounds.x + bounds.width <= card.x + card.width);
+      assert.equal(await calendar.getByRole("progressbar").getAttribute("aria-valuenow"), "900");
+      assert.equal(await badge.textContent(), label);
+      assert.equal(await details.locator(".work-progress-running").count(), 1);
+      assert.equal(await details.getByRole("progressbar").count(), 0);
+      if (state === "office") assert.equal(await details.locator(".work-progress-sites").locator("li").count(), 2);
+    }
+    const viewports = mobile
+      ? [[320, 680, "de"], [390, 844, "en"], [844, 390, "de"], [768, 1024, "en"]]
+      : [[1440, 900, "de"], [720, 600, "en"], [640, 600, "de"]];
+    for (const [width, height, language] of viewports) {
+      await page.setViewportSize({ width, height });
+      const reference = width === 1440;
+      const seconds = reference ? 6300 : 4200;
+      const threshold = reference ? 7200 : 10800;
+      await display("home", language, undefined, { seconds, threshold, darkMode: height > width });
+      const desktop = calendar.locator(".work-progress-wait-desktop");
+      const compact = calendar.locator(".work-progress-wait-mobile");
+      const useCompact = await page.evaluate(() => matchMedia(
+        "(max-width: 650px), (hover: none) and (pointer: coarse)"
+      ).matches);
+      assert.equal(await desktop.isVisible(), !useCompact);
+      assert.equal(await compact.isVisible(), useCompact);
+      assert.equal(await desktop.textContent(), reference ? "Noch 15 Min. warten"
+        : language === "de" ? "Noch 1 Std. 50 Min. warten" : "Wait another 1 h 50 min");
+      assert.equal(await compact.textContent(), language === "de" ? "Bitte warten" : "Please wait");
+      const layout = await calendar.evaluate((card, mobile) => {
+        const inset = (node) => {
+          const box = node.getBoundingClientRect();
+          const outer = card.getBoundingClientRect();
+          return [box.left - outer.left, outer.right - box.right];
+        };
+        const left = card.querySelector("strong");
+        const status = card.querySelector(".work-progress-running");
+        const time = card.querySelector(".work-progress-time");
+        const wait = card.querySelector(mobile ? ".work-progress-wait-mobile" : ".work-progress-wait-desktop");
+        const bar = card.querySelector(".work-progress-bar");
+        const midY = (node) => node.getBoundingClientRect().top + node.getBoundingClientRect().height / 2;
+        const textInset = (container, node) => {
+          const text = document.createRange();
+          text.selectNodeContents(node);
+          return container.getBoundingClientRect().right - text.getBoundingClientRect().right;
+        };
+        const detail = card.getRootNode().querySelector(".selection-card");
+        return {
+          waitInset: textInset(card, wait),
+          statusInsets: [textInset(card, status.firstElementChild),
+            textInset(detail, detail.querySelector(".work-progress-running > span"))],
+          edges: [inset(left)[0], inset(status)[1], inset(time)[0], inset(wait)[1], ...inset(bar)],
+          offsets: [midY(left) - midY(status), midY(time) - midY(wait)],
+          ordered: status.getBoundingClientRect().bottom < time.getBoundingClientRect().top &&
+            time.getBoundingClientRect().bottom < bar.getBoundingClientRect().top,
+          fits: card.scrollWidth <= card.clientWidth,
+        };
+      }, useCompact);
+      assert.ok(layout.edges.every(edge => edge >= 12 && Math.abs(edge - layout.edges[0]) < 1), JSON.stringify(layout));
+      assert.ok(layout.offsets.every(offset => Math.abs(offset) < 1) && layout.ordered && layout.fits,
+        JSON.stringify({ width, height, ...layout }));
+      assert.ok(layout.waitInset >= 12 && layout.statusInsets.every(inset => Math.abs(inset - layout.waitInset) < 1),
+        JSON.stringify({ width, height, ...layout }));
+      assert.ok(await header.evaluate(node => {
+        const card = node.closest(".selection-card").getBoundingClientRect();
+        const title = node.querySelector("h3").getBoundingClientRect();
+        const status = node.querySelector(".work-progress-running").getBoundingClientRect();
+        return title.left - card.left >= 8 && card.right - status.right >= 8;
+      }));
+      assert.equal(await calendar.getByRole("progressbar").getAttribute("aria-valuenow"), String(seconds));
+    }
+    await display("home", "de", undefined, { seconds: 900, threshold: 3600 });
+    assert.equal(await calendar.locator(".work-progress-wait-desktop").textContent(), "Noch 45 Min. warten");
+    const animation = () => badge.evaluate(node => getComputedStyle(node, "::before").animationName);
+    assert.equal(await animation(), "reachability-pulse");
+    assert.equal(await badge.evaluate(node => getComputedStyle(node).animationName), "none");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    assert.equal(await animation(), "none");
+    await display("both");
+    assert.equal(await calendar.getByRole("progressbar").count(), 2);
+    assert.equal(await calendar.locator("[data-progress-date]").count(), 1);
+    assert.equal(await details.locator(".work-progress-running").count(), 1);
+    assert.equal(await details.getByRole("progressbar").count(), 0);
+    await display("home");
+    assert.equal(await badge.textContent(), "Erkennung läuft");
+    for (const state of ["complete", "unavailable", "unreachable", "manual", "missing"]) {
+      await display(state);
+      assert.equal(await page.locator(".work-progress-running").count(), 0, state);
+      assert.equal(await calendar.locator(".work-progress-wait").count(), 0, state);
+    }
+    await display("home", "de", "2026-12-16");
+    assert.equal(await badge.count(), 0);
+    const progressButton = calendar.locator("[data-progress-date]");
+    await (mobile ? progressButton.tap() : progressButton.click());
+    assert.equal(await badge.textContent(), "Erkennung läuft");
+  } finally {
+    await page.close();
+  }
+}
+
 function testBertaRotation() {
   const { nextBertaLine, HeaderBerta, BERTA_REACTIONS } = vm.runInNewContext(
     js.replace("import.meta.url", '"https://steuertage.test/steuertage_panel.js"') +
@@ -1649,6 +1818,7 @@ function testBertaRotation() {
         await testEditor(browser, mobile);
         await testBertaActions(browser, mobile);
         await testDiagnosticsDialog(browser, mobile);
+        await testCalendarProgress(browser, mobile);
         console.log(engine.name(), mobile ? "touch" : "mouse", "person settings passed");
       }
     } finally {

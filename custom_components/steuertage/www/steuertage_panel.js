@@ -40,8 +40,6 @@ function readableColor(color, surfaces, minimum = 4.5, lighten = false) {
   return best;
 }
 
-const TRACKING_STATUS_LABEL = "Erkennung läuft – bitte warten";
-
 // Overlay the clock face while keeping the original brand artwork underneath.
 const bertaMarkup = (gradientId, paths = "<path/><path/><path/>") => `<svg viewBox="0 0 256 256" aria-hidden="true">
         <defs>
@@ -2225,11 +2223,19 @@ class SteuertagePanel extends HTMLElement {
     return this._settingsText(ordered.length + " ausgewählte Tage", ordered.length + " selected days");
   }
 
-  _selectionTypeLabel(event, type) {
-    const label = type === "tracking" ? TRACKING_STATUS_LABEL : this._label(type);
-    return (type ? label : "Noch kein Eintrag") +
+  _selectionStatusMarkup(dates, event = this._eventForDay(this._selected)) {
+    if (dates.size !== 1) return "";
+    const progress = this._calendarEntity()?.attributes?.worklog_detection_progress;
+    const manual = (event?.description || "").includes("Manuell geändert zu:");
+    if (!manual && !progress?.manual && progress?.threshold && progress.date === this._selected &&
+        [progress.office, progress.home].some(area => this._isWorkProgressRunning(area))) {
+      return this._workProgressRunningStatus();
+    }
+    const type = this._type(event);
+    const label = type && type !== "tracking" ? this._label(type) : this._settingsText("Noch kein Eintrag", "No entry yet");
+    return this._escape(label +
       (this._isMixedEvent(event) ? " · Mischtag" : "") +
-      (this._requiresReachabilityReview(event) ? this._settingsText(" · Bitte prüfen", " · Review required") : "");
+      (this._requiresReachabilityReview(event) ? this._settingsText(" · Bitte prüfen", " · Review required") : ""));
   }
 
   _updateVisibleDateSelection(dates) {
@@ -2257,14 +2263,6 @@ class SteuertagePanel extends HTMLElement {
     }
     const title = this.shadowRoot.querySelector(".selection-card-header h3");
     if (title) title.textContent = this._selectionTitle(dates);
-    const status = this.shadowRoot.querySelector(".selection-card-header .selection-status");
-    if (status) {
-      status.hidden = dates.size !== 1;
-      if (!status.hidden) {
-        const event = this._eventForDay(this._selected);
-        status.textContent = this._selectionTypeLabel(event, this._type(event));
-      }
-    }
     this._updateWorkProgressMarkup();
     this.shadowRoot.querySelectorAll(".range-filter-count").forEach((filterCount) => {
       filterCount.textContent = dates.size + (dates.size === 1 ? " Tag ausgewählt" : " Tage ausgewählt");
@@ -3301,10 +3299,19 @@ class SteuertagePanel extends HTMLElement {
     return kind === "office" ? this._settingsText("Arbeitsstätte", "Workplace") : this._settingsText("Homeoffice", "Home office");
   }
 
-  _workProgressBar(kind, area, threshold) {
+  _workProgressBar(kind, area, threshold, showWait = false) {
     const time = this._workProgressDuration(area.seconds) + " / " + this._workProgressDuration(threshold);
     const value = area.remaining === 0 ? threshold : Math.min(area.seconds, threshold);
-    return "<span class='work-progress-time'>" + time + "</span>" +
+    let timeRow = "<span class='work-progress-time'>" + time + "</span>";
+    if (showWait) {
+      const remaining = this._workProgressDuration(area.remaining);
+      timeRow = "<div class='work-progress-time-row'>" + timeRow +
+        "<span class='work-progress-wait work-progress-wait-desktop'>" +
+        this._settingsText("Noch " + remaining + " warten", "Wait another " + remaining) + "</span>" +
+        "<span class='work-progress-wait work-progress-wait-mobile'>" +
+        this._settingsText("Bitte warten", "Please wait") + "</span></div>";
+    }
+    return timeRow +
       "<span role='progressbar' class='work-progress-bar " + kind + "' aria-label='" + this._workProgressAreaLabel(kind) +
       "' aria-valuemin='0' aria-valuemax='" + threshold + "' aria-valuenow='" + value + "' aria-valuetext='" +
       time + "'><span style='width:" + (value / threshold * 100) + "%'></span></span>";
@@ -3314,12 +3321,22 @@ class SteuertagePanel extends HTMLElement {
     return "<span class='reachability-status " + state + "'>" + label + "</span>";
   }
 
-  _workProgressAreaMarkup(kind, area, threshold, mode, unavailable = !area.valid) {
+  _isWorkProgressRunning(area) {
+    return Boolean(area?.valid && area.active && area.remaining > 0);
+  }
+
+  _workProgressRunningStatus() {
+    return '<span class="reachability-status reachable work-progress-running"><span>' +
+      this._settingsText("Erkennung läuft", "Detection in progress") + "</span></span>";
+  }
+
+  _workProgressAreaMarkup(kind, area, threshold, mode, unavailable = !area.valid, date) {
     const t = (de, en) => this._settingsText(de, en);
     const label = this._workProgressAreaLabel(kind);
     const complete = area.remaining === 0;
     const present = kind === "office" && area.present;
-    const status = area.active ? t(present ? "Anwesend" : "Erkennung läuft", present ? "Present" : "Detection in progress")
+    const active = area.active && (mode === "config" || !unavailable);
+    const status = active ? t(present ? "Anwesend" : "Erkennung läuft", present ? "Present" : "Detection in progress")
       : unavailable ? t("Erkennung derzeit nicht möglich", "Detection currently unavailable")
       : present ? t("Anwesend", "Present")
       : kind === "office" ? t("Nicht anwesend", "Away") : t("Erkennung inaktiv", "Detection inactive");
@@ -3331,14 +3348,21 @@ class SteuertagePanel extends HTMLElement {
         ? t("Arbeitsstätten · Anwesenheitsdauer heute gesamt", "Workplaces · total attendance today")
         : label;
     const remaining = this._workProgressDuration(area.remaining);
-    const hint = complete ? (mode === "config" ? t("Mindestdauer erreicht", "Minimum duration reached") : "") : area.active
+    const hint = complete ? (mode === "config" ? t("Mindestdauer erreicht", "Minimum duration reached") : "") : active
       ? t("Noch " + remaining + " bis zur automatischen Erfassung", remaining + " until automatic recording")
       : !unavailable ? t("Erfassung pausiert", "Detection paused") : "";
-    return "<div class='work-progress-area'><div class='work-progress-heading'><strong>" + title + siteCount +
-      "</strong>" + (mode !== "calendar" && (mode === "config" || !complete)
-        ? this._workProgressStatus(status, area.active ? "reachable" : "") : "") +
-      "</div>" + this._workProgressBar(kind, area, threshold) +
-      (hint && mode !== "calendar" && (area.active || area.seconds > 0 || present) ? "<small>" + hint + "</small>" : "") + "</div>";
+    let statusMarkup = "";
+    if (mode === "calendar") statusMarkup = this._workProgressRunningStatus();
+    else if (mode === "config" || (!complete && !this._isWorkProgressRunning(area))) {
+      statusMarkup = this._workProgressStatus(status, active ? "reachable" : "");
+    }
+    const heading = "<strong>" + title + siteCount + "</strong>" + statusMarkup;
+    const header = date
+      ? "<button type='button' class='work-progress-calendar-title' data-progress-date='" + date + "'>" +
+        "<span class='work-progress-heading'>" + heading + "</span></button>"
+      : "<div class='work-progress-heading'>" + heading + "</div>";
+    return "<div class='work-progress-area'>" + header + this._workProgressBar(kind, area, threshold, mode === "calendar") +
+      (hint && mode !== "calendar" && (active || area.seconds > 0 || present) ? "<small>" + hint + "</small>" : "") + "</div>";
   }
 
   _workProgressSitesMarkup(sites, data, { statuses, visitOnly = false } = {}) {
@@ -3387,15 +3411,10 @@ class SteuertagePanel extends HTMLElement {
     const areas = [["office", progress.office], ["home", progress.home]].filter(([, area]) => area);
     if (mode === "calendar") {
       if (!progress.date.startsWith(this._isoDate(this._month).slice(0, 7))) return "";
-      const running = areas.filter(([, area]) => area.active && area.remaining > 0);
-      if (!running.length) return "";
-      const secondary = areas.some(([, area]) => area.remaining === 0);
-      const label = !secondary ? t("Erkennung läuft – bitte warten", "Detection in progress – please wait")
-        : running[0][0] === "office" ? t("Arbeitsstätten-Erkennung läuft", "Workplace detection in progress")
-        : t("Homeoffice-Erkennung läuft", "Home office detection in progress");
-      return "<button type='button' class='work-progress-calendar-title' data-progress-date='" + progress.date + "'>" +
-        this._workProgressStatus(label, "reachable") + "</button>" +
-        running.map(([kind, area]) => this._workProgressAreaMarkup(kind, area, progress.threshold, mode)).join("");
+      return areas.filter(([, area]) => this._isWorkProgressRunning(area))
+        .map(([kind, area], index) => this._workProgressAreaMarkup(
+          kind, area, progress.threshold, mode, false, index === 0 ? progress.date : null
+        )).join("");
     }
 
     return areas.filter(([, area]) => mode === "config" || area.seconds > 0 || area.active)
@@ -3406,7 +3425,10 @@ class SteuertagePanel extends HTMLElement {
           calendar?.attributes?.worklog_homeoffice_diagnostics?.inputs || {}
         ).some(input => input.state == null);
         const unavailable = !area.valid || unknownHomeSignal;
-        return this._workProgressAreaMarkup(kind, area, progress.threshold, mode, unavailable) +
+        const duplicated = mode === "detail" && this._isWorkProgressRunning(area) &&
+          progress.date.startsWith(this._isoDate(this._month).slice(0, 7));
+        const summary = duplicated ? "" : this._workProgressAreaMarkup(kind, area, progress.threshold, mode, unavailable);
+        return summary +
           (kind === "home" && mode === "config" ? this._homeofficeConditions(calendar) : "") +
           (showSites ? this._workProgressSitesMarkup(officeSites, area.sites, {
             statuses: mode === "config", visitOnly: mode === "detail",
@@ -3431,6 +3453,12 @@ class SteuertagePanel extends HTMLElement {
       row.hidden = next.hidden;
       this._updateViewChildren(row, next);
     });
+    const status = this.shadowRoot.querySelector(".selection-card-header .selection-status");
+    if (status) {
+      status.hidden = this._selectedDates.size !== 1;
+      const markup = this._selectionStatusMarkup(this._selectedDates);
+      if (status.innerHTML !== markup) status.innerHTML = markup;
+    }
   }
 
   _formatReachabilityDuration(seconds) {
@@ -5188,7 +5216,7 @@ class SteuertagePanel extends HTMLElement {
           const date = (event.start || "").slice(0, 10);
           const type = this._requiresReachabilityReview(event) ? "needs_review" : this._type(event);
           return "<button class='review-day-chip " + (type === "needs_review" ? "needs-review" : "tracking") + "' data-review-date='" + date + "'><span>" +
-            this._formatDate(date) + "</span><small>" + (type === "needs_review" ? "Bitte prüfen" : TRACKING_STATUS_LABEL) + "</small></button>";
+            this._formatDate(date) + "</span><small>" + (type === "needs_review" ? "Bitte prüfen" : this._settingsText("Erkennung läuft", "Detection in progress")) + "</small></button>";
         }).join("") +
         (openReviewItems.length > 8 ? "<span class='review-more'>+" + (openReviewItems.length - 8) + " weitere</span>" : "") +
         "</div></section>"
@@ -5354,7 +5382,7 @@ class SteuertagePanel extends HTMLElement {
       ? "<section class='selection-card' aria-label='Tagestyp ändern'>" +
         "<header class='selection-card-header'><h3>" + this._escape(this._selectionTitle(selectedDates)) + "</h3>" +
         "<span class='selection-status'" + (selectedDateCount === 1 ? ">" +
-          this._escape(this._selectionTypeLabel(selectedEvent, detectedType)) : " hidden>") + "</span></header>" +
+          this._selectionStatusMarkup(selectedDates, selectedEvent) : " hidden>") + "</span></header>" +
         "<div class='selection-tools'><button type='button' class='automatic-button" +
         (selectedType === "automatic" ? " selected-type" : "") + "' data-type='automatic'" +
         (this._busy ? " aria-disabled='true'" : "") + " aria-pressed='" + (selectedType === "automatic") +
@@ -5401,12 +5429,13 @@ class SteuertagePanel extends HTMLElement {
       legendDot("vacation", "Urlaub", "Vacation") + legendDot("sick", "Krankheit", "Sick leave") +
       legendDot("no-work", "Kein Arbeitstag", "Non-working day") +
       "</div><div class='legend-status legend-markers'>" + nonWorkdayLegend +
-      "<span class='legend-pulse'><i class='legend-dot tracking-dot' aria-hidden='true'></i>" +
-      legendText("Erkennung läuft", "Detection in progress") + "</span><span><i class='mixed-legend-mark'>M</i>" +
+      "<span><i class='mixed-legend-mark'>M</i>" +
       legendText("Mischtag", "Mixed day") + "</span>" +
       (holidayRegion ? "<span><i class='holiday-symbol' aria-hidden='true'>F</i>" + legendText("Feiertag", "Public holiday") + "</span>" : "") +
       "<span><i class='manual-legend-mark' aria-hidden='true'>✦</i>" +
-      legendText("Manuell geändert", "Manually edited") + "</span></div>" + siteLegendMarkup + "</section>";
+      legendText("Manuell geändert", "Manually edited") + "</span>" +
+      "<span class='legend-pulse'><i class='legend-dot tracking-dot' aria-hidden='true'></i>" +
+      legendText("Erkennung läuft", "Detection in progress") + "</span></div>" + siteLegendMarkup + "</section>";
     const content = tab === "calendar"
       ? (this._calendarEntity() ? calendarView + calendarHeaderMarkup +
         liveProgressMarkup + openReviewMarkup + rangeFilterMarkup + "<p class='weekday-filter-hint'><ha-icon icon='mdi:filter-outline' aria-hidden='true'></ha-icon>" +
@@ -5919,15 +5948,22 @@ class SteuertagePanel extends HTMLElement {
         .config-progress dd, .detail-progress, .calendar-progress {
           display: grid; min-width: 0; gap: 8px; overflow-wrap: anywhere;
         }
+        .calendar-view { --calendar-progress-inline-padding: 12px; }
         .calendar-progress, .detail-progress {
           margin-block: 10px; padding: 10px 12px; border: 1px solid var(--steuertage-divider, var(--divider-color));
           border-radius: 10px; background: var(--secondary-background-color, var(--steuertage-card-background));
           font-size: 13px;
         }
+        .calendar-progress { padding-inline: var(--calendar-progress-inline-padding); }
         .work-progress-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; }
         .work-progress-area { display: grid; gap: 4px; min-width: 0; }
         .work-progress small { color: var(--steuertage-muted, var(--secondary-text-color)); font-weight: 400; }
         .work-progress .reachability-status { white-space: normal; max-width: 100%; }
+        .work-progress .work-progress-running, .selection-card-header .work-progress-running {
+          margin-inline-start: 0; white-space: nowrap; overflow-wrap: normal;
+        }
+        .work-progress-running::before { inline-size: 6px; }
+        .calendar-progress .work-progress-running::before { animation: none; }
         .work-progress-time, .work-progress-site-time { font-variant-numeric: tabular-nums; }
         .work-progress-time { color: var(--steuertage-muted, var(--secondary-text-color)); }
         .work-progress-bar {
@@ -5936,10 +5972,28 @@ class SteuertagePanel extends HTMLElement {
         }
         .work-progress-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--info-color, #039be5); }
         .work-progress-bar.home > span { background: var(--success-color, #43a047); }
+        .calendar-progress .work-progress-heading {
+          display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 3px 8px;
+        }
+        .calendar-progress .work-progress-time-row {
+          display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center; gap: 3px 8px;
+        }
+        .calendar-progress .work-progress-heading strong { flex: 1 1 min-content; min-width: 0; }
+        .calendar-progress :is(.work-progress-running, .work-progress-wait) {
+          margin-inline-start: auto; white-space: nowrap; overflow-wrap: normal;
+        }
+        .calendar-progress .work-progress-wait {
+          color: var(--steuertage-muted, var(--secondary-text-color)); font-size: 12px; text-align: end;
+        }
+        .calendar-progress .work-progress-wait-mobile { display: none; }
+        @media (max-width: 650px), (hover: none) and (pointer: coarse) {
+          .calendar-progress .work-progress-wait-desktop { display: none; }
+          .calendar-progress .work-progress-wait-mobile { display: inline; }
+        }
         .calendar-progress .work-progress-bar { height: 3px; }
         .work-progress-calendar-title {
-          justify-self: start; max-width: 100%; padding: 3px 4px; margin-inline-start: -4px; border: 0;
-          border-radius: 6px; background: transparent; font: inherit; text-align: start; cursor: pointer;
+          justify-self: stretch; min-width: 0; padding: 0; border: 0;
+          border-radius: 6px; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer;
         }
         .work-progress-sites {
           display: grid; gap: 5px; margin: 0; margin-inline-start: 4px; padding: 2px 0 2px 10px;
@@ -5956,7 +6010,8 @@ class SteuertagePanel extends HTMLElement {
           .work-progress-sites li { grid-template-columns: minmax(0, 1fr) minmax(0, .6fr); }
           .work-progress-sites li small { grid-row: 2; grid-column: 1 / -1; }
           .work-progress-site-time { grid-column: 2; grid-row: 1; text-align: end; }
-          .calendar-progress, .detail-progress { padding: 8px 10px; }
+          .calendar-progress { padding-block: 8px; }
+          .detail-progress { padding: 8px 10px; }
         }
         .reachability-sources {
           display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px;
@@ -6171,23 +6226,28 @@ class SteuertagePanel extends HTMLElement {
       .office-site-picker .type-label { overflow-wrap: anywhere; }
       .site-delete ha-icon { --mdc-icon-size: 18px; }
       .selection-card {
+        --selection-card-inline-padding: var(--calendar-progress-inline-padding);
         display: grid;
         gap: 8px;
         margin-top: 10px;
-        padding: 10px 12px;
-        border: 1px solid var(--divider-color);
+        padding: 10px var(--selection-card-inline-padding);
+        border: 1px solid var(--divider-color, transparent);
         border-radius: 12px;
         background: var(--secondary-background-color, var(--card-background-color, Canvas));
       }
       .selection-card-header {
         display: flex;
+        flex-wrap: wrap;
         align-items: baseline;
         justify-content: space-between;
         gap: 8px;
       }
       .selection-card-header h3 { margin: 0; font-size: 15px; font-weight: 600; }
       .selection-status { color: var(--secondary-text-color); font-size: 12px; }
-      .selection-card-header .selection-status { text-align: end; }
+      .selection-card-header .selection-status { margin-inline-start: auto; text-align: end; }
+      .selection-card-header .work-progress-running {
+        margin-inline-end: calc(var(--calendar-progress-inline-padding) - var(--selection-card-inline-padding));
+      }
       .selection-status, .selection-card .message { margin: 0; }
       .selection-history .change-history { margin: 0; }
       .type-options {
@@ -6251,7 +6311,7 @@ class SteuertagePanel extends HTMLElement {
       .selection-tools .date-range label { font-size: 12px; }
       .selection-tools .date-range input { box-sizing: border-box; max-width: 100%; font-size: 13px; }
       @media (max-width: 650px) {
-        .selection-card { padding: 8px; }
+        .selection-card { --selection-card-inline-padding: 8px; padding: 8px var(--selection-card-inline-padding); }
         .type-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         .type-label { min-width: 0; overflow-wrap: anywhere; }
         .type-option, .automatic-button { min-height: 44px; }
