@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/Titelbild.PNG" alt="Steuertage – Deine Arbeitstage für die Steuererklärung" width="100%"></p>
+<p align="center"><img src="docs/images/Titelbild.PNG" alt="Steuertage – Homeoffice und Arbeitsstätte für die Steuererklärung" width="100%"></p>
 
 <p align="center">
 <a href="https://www.home-assistant.io/"><img src="https://img.shields.io/badge/Home%20Assistant-Integration-41BDF5?logo=homeassistant&logoColor=white" alt="Home Assistant"></a>
@@ -12,7 +12,13 @@
 
 <p align="center"><a href="#funktionen">Funktionen</a> · <a href="#installation">Installation</a> · <a href="#einrichtung">Einrichtung</a> · <a href="#bedienung">Bedienung</a> · <a href="#daten--export">Export</a> · <a href="#datensicherung">Datensicherung</a> · <a href="#faq">FAQ</a> · <a href="#hilfe-und-rückmeldungen">Support</a></p>
 
-**Steuertage** hilft dabei, Arbeitsstätte- und Homeoffice-Tage für die Steuererklärung in Home Assistant zu erfassen und auszuwerten. Die Integration erkennt Tage anhand deiner Zonen, optional deines Homeoffice-Signals und eines optionalen Arbeitskalenders. Im Seitenleisten-Panel kannst du Tage prüfen und manuell ändern, Auswertungen erstellen und deine Daten sichern.
+**Steuertage** ist eine Home-Assistant-Integration, die dich dabei unterstützt, deine Arbeitstage im Homeoffice und an unterschiedlichen Arbeitsstätten über das gesamte Jahr hinweg zu dokumentieren – damit du bei der Steuererklärung nicht jeden einzelnen Tag nachträglich rekonstruieren musst.
+
+- **Automatisch erfassen:** Steuertage nutzt deine vorhandenen Standort- und Gerätesignale sowie optional einen Arbeitskalender, um Arbeitstage zu erkennen. Du kannst Einträge jederzeit manuell ergänzen oder korrigieren.
+- **Den Überblick behalten:** Kalender, Monats- und Jahresstatistiken zeigen dir, wie viele Tage du im Homeoffice, an einer Arbeitsstätte oder beispielsweise im Urlaub oder krank warst. Mehrere Personen lassen sich getrennt verwalten.
+- **Für die Steuererklärung exportieren:** Wähle ein Steuerjahr oder einen individuellen Zeitraum und erstelle eine übersichtliche Zusammenstellung der erfassten Arbeitstage, einschließlich der Homeoffice- und Arbeitsstättentage. Die Berichte stehen als **PDF, CSV, HTML und TXT** zur Verfügung – zum Nachschlagen, Weiterverarbeiten oder zur Vorbereitung der Steuererklärung.
+
+Alle erfassten Daten bleiben lokal in Home Assistant. Steuertage hilft dir, die benötigten Tageszahlen zum Jahresende griffbereit zu haben, ohne dafür eine separate Liste führen zu müssen.
 
 > Steuertage unterstützt die Erfassung von Arbeitstagen. Für die Richtigkeit und Vollständigkeit der Steuererklärung bist du selbst verantwortlich. Alle Angaben ohne Gewähr.
 
